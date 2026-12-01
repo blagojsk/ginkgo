@@ -78,7 +78,19 @@ func (a *Auth) Verify(ctx context.Context, key string) (*store.Agent, error) {
 	return &ag, nil
 }
 
-// --- admin operations, used by the CLI on the host -------------------------
+// Evict drops an agent from the key cache so a revoke takes effect at once
+// in this process.
+func (a *Auth) Evict(agentID string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for h, c := range a.cache {
+		if c.agent.ID == agentID {
+			delete(a.cache, h)
+		}
+	}
+}
+
+// --- admin operations (CLI and management UI) ------------------------------
 
 // CreateAgent creates the space if needed and returns the new agent and its
 // key. The key is shown once; only its hash is kept.
@@ -122,16 +134,21 @@ func RevokeAgent(ctx context.Context, pool *pgxpool.Pool, space, name string) er
 }
 
 type AgentRow struct {
-	Space, Name, ID string
-	Created         time.Time
-	Revoked         *time.Time
-	Memories        int64
+	ID       string     `json:"id"`
+	Name     string     `json:"name"`
+	SpaceID  string     `json:"space_id"`
+	Space    string     `json:"space"`
+	Created  time.Time  `json:"created_at"`
+	Revoked  *time.Time `json:"revoked_at"`
+	Memories int64      `json:"memories"`
+	Public   int64      `json:"public"`
 }
 
 func ListAgents(ctx context.Context, pool *pgxpool.Pool) ([]AgentRow, error) {
 	rows, err := pool.Query(ctx, `
-		SELECT s.name, a.name, a.id::text, a.created_at, a.revoked_at,
-		       (SELECT count(*) FROM memories m WHERE m.owner_id = a.id)
+		SELECT a.id::text, a.name, s.id::text, s.name, a.created_at, a.revoked_at,
+		       (SELECT count(*) FROM memories m WHERE m.owner_id = a.id),
+		       (SELECT count(*) FROM memories m WHERE m.owner_id = a.id AND m.visibility = 'public')
 		FROM agents a JOIN spaces s ON s.id = a.space_id
 		ORDER BY s.name, a.name`)
 	if err != nil {
@@ -139,7 +156,35 @@ func ListAgents(ctx context.Context, pool *pgxpool.Pool) ([]AgentRow, error) {
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (AgentRow, error) {
 		var x AgentRow
-		err := r.Scan(&x.Space, &x.Name, &x.ID, &x.Created, &x.Revoked, &x.Memories)
+		err := r.Scan(&x.ID, &x.Name, &x.SpaceID, &x.Space, &x.Created, &x.Revoked, &x.Memories, &x.Public)
 		return x, err
 	})
+}
+
+// RevokeAgentID revokes by id (management UI).
+func RevokeAgentID(ctx context.Context, pool *pgxpool.Pool, id string) error {
+	tag, err := pool.Exec(ctx, `UPDATE agents SET revoked_at = now() WHERE id::text = $1 AND revoked_at IS NULL`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return errors.New("no active agent with that id")
+	}
+	return nil
+}
+
+// Methods for the management UI, which holds an *Auth rather than the pool.
+
+func (a *Auth) CreateAgent(ctx context.Context, space, name string) (*store.Agent, string, error) {
+	return CreateAgent(ctx, a.pool, space, name)
+}
+
+func (a *Auth) ListAgents(ctx context.Context) ([]AgentRow, error) { return ListAgents(ctx, a.pool) }
+
+func (a *Auth) RevokeAgentID(ctx context.Context, id string) error {
+	if err := RevokeAgentID(ctx, a.pool, id); err != nil {
+		return err
+	}
+	a.Evict(id)
+	return nil
 }

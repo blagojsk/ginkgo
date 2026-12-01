@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ginkgo · admin</title>
+  <link rel="icon" href="leaf.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="app.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <!-- Sign in -->
+  <main id="login" class="login" hidden>
+    <form id="login-form" class="login-card" autocomplete="off">
+      <div class="brand brand-lg"><img src="leaf.svg" alt="" width="36" height="36"><span>ginkgo</span></div>
+      <p class="muted">Memory server administration</p>
+      <label for="token">Admin token</label>
+      <input id="token" name="token" type="password" required autofocus spellcheck="false">
+      <p id="login-error" class="error" role="alert"></p>
+      <button class="btn btn-primary" type="submit">Sign in</button>
+    </form>
+  </main>
+
+  <!-- App -->
+  <div id="app" class="app" hidden>
+    <aside class="sidebar">
+      <div class="brand"><img src="leaf.svg" alt="" width="26" height="26"><span>ginkgo</span></div>
+      <nav>
+        <a href="#/overview" data-view="overview">Overview</a>
+        <a href="#/memories" data-view="memories">Memories</a>
+        <a href="#/graph" data-view="graph">Graph</a>
+        <a href="#/agents" data-view="agents">Agents</a>
+        <a href="#/spaces" data-view="spaces">Spaces</a>
+      </nav>
+      <div class="sidebar-foot">
+        <span id="version" class="muted small"></span>
+        <button id="logout" class="btn btn-ghost btn-sm" type="button">Sign out</button>
+      </div>
+    </aside>
+
+    <main class="content">
+      <header class="topbar">
+        <h1 id="view-title">Overview</h1>
+        <label class="space-pick">
+          <span class="muted small">Space</span>
+          <select id="space-filter"><option value="">All spaces</option></select>
+        </label>
+      </header>
+      <section id="view" class="view" aria-live="polite"></section>
+    </main>
+  </div>
+
+  <!-- Memory drawer -->
+  <div id="drawer-scrim" class="scrim" hidden></div>
+  <aside id="drawer" class="drawer" hidden aria-label="Memory"></aside>
+
+  <!-- Modal -->
+  <div id="modal-scrim" class="scrim" hidden></div>
+  <div id="modal" class="modal" hidden role="dialog" aria-modal="true"></div>
+
+  <div id="toast" class="toast" hidden role="status"></div>
+  <div id="tooltip" class="tooltip" hidden></div>
+</body>
+</html>

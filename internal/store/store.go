@@ -140,6 +140,26 @@ func (s *Store) Update(ctx context.Context, a *Agent, id string, p Patch) (*Memo
 	if !isUUID(id) {
 		return nil, ErrNotFound
 	}
+	args, err := patchArgs(p)
+	if err != nil {
+		return nil, err
+	}
+	return scan(s.pool.QueryRow(ctx, updateSQL+` AND owner_id = $6::uuid RETURNING `+cols,
+		append([]any{id}, append(args, a.ID)...)...), false)
+}
+
+// updateSQL takes $1 = id and $2..$5 from patchArgs; callers append the
+// ownership condition (or none, for the admin).
+const updateSQL = `
+	UPDATE memories SET
+		content    = COALESCE($2, content),
+		visibility = COALESCE($3, visibility),
+		tags       = COALESCE($4::text[], tags),
+		metadata   = COALESCE($5::jsonb, metadata),
+		updated_at = now()
+	WHERE id = $1::uuid`
+
+func patchArgs(p Patch) ([]any, error) {
 	if p.Content != nil {
 		if err := validContent(*p.Content); err != nil {
 			return nil, err
@@ -148,12 +168,13 @@ func (s *Store) Update(ctx context.Context, a *Agent, id string, p Patch) (*Memo
 	if p.Visibility != nil && !validVisibility(*p.Visibility) {
 		return nil, invalid("visibility must be 'private' or 'public'")
 	}
+	var tags []string // nil leaves tags unchanged; empty slice clears them
 	if p.Tags != nil {
 		t, err := normTags(*p.Tags)
 		if err != nil {
 			return nil, err
 		}
-		p.Tags = &t
+		tags = t
 	}
 	var meta []byte
 	if p.Metadata != nil {
@@ -162,20 +183,7 @@ func (s *Store) Update(ctx context.Context, a *Agent, id string, p Patch) (*Memo
 		}
 		meta = *p.Metadata
 	}
-	var tags []string
-	if p.Tags != nil {
-		tags = *p.Tags
-	}
-	return scan(s.pool.QueryRow(ctx, `
-		UPDATE memories SET
-			content    = COALESCE($3, content),
-			visibility = COALESCE($4, visibility),
-			tags       = CASE WHEN $5::bool THEN $6::text[] ELSE tags END,
-			metadata   = COALESCE($7::jsonb, metadata),
-			updated_at = now()
-		WHERE id = $1::uuid AND owner_id = $2::uuid
-		RETURNING `+cols,
-		id, a.ID, p.Content, p.Visibility, p.Tags != nil, tags, meta), false)
+	return []any{p.Content, p.Visibility, tags, meta}, nil
 }
 
 func (s *Store) Delete(ctx context.Context, a *Agent, id string) error {

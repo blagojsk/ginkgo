@@ -22,6 +22,8 @@ type Server struct {
 	Auth    *auth.Auth
 	Log     *slog.Logger
 	Version string
+	// AdminToken enables the management UI at /admin. Empty = disabled.
+	AdminToken string
 }
 
 type ctxKey struct{}
@@ -49,6 +51,11 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/v1/", s.requireAgent(v1))
 
 	mux.Handle("/mcp", s.mcpHandler())
+	if s.AdminToken != "" {
+		admin := s.adminHandler()
+		mux.Handle("/admin", admin)
+		mux.Handle("/admin/", admin)
+	}
 	return mux
 }
 

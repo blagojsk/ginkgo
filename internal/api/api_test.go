@@ -30,6 +30,8 @@ import (
 	"github.com/blagojsk/ginkgo/internal/store"
 )
 
+const adminToken = "test-admin-token-0123456789-abcdefghij"
+
 type env struct {
 	t   *testing.T
 	url string
@@ -57,6 +59,7 @@ func setup(t *testing.T) (*env, *pgxpool.Pool) {
 	srv := httptest.NewServer((&api.Server{
 		Store: store.New(pool), Auth: auth.New(pool),
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Version: "test",
+		AdminToken: adminToken,
 	}).Handler())
 	t.Cleanup(srv.Close)
 	return &env{t: t, url: srv.URL}, pool

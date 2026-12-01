@@ -11,6 +11,7 @@
 //	GINKGO_DATABASE_URL   postgres connection string (required)
 //	GINKGO_ADDR           listen address (default 127.0.0.1:8090)
 //	GINKGO_DB_MAX_CONNS   pool size (default 8)
+//	GINKGO_ADMIN_TOKEN    enables the management UI at /admin (>= 32 chars)
 package main
 
 import (
@@ -77,14 +78,19 @@ func run(args []string) error {
 
 	switch {
 	case args[0] == "serve":
+		adminToken := os.Getenv("GINKGO_ADMIN_TOKEN")
+		if adminToken != "" && len(adminToken) < api.MinAdminTokenLen {
+			return fmt.Errorf("GINKGO_ADMIN_TOKEN must be at least %d characters (try: openssl rand -base64 36)", api.MinAdminTokenLen)
+		}
 		if err := db.Migrate(ctx, pool); err != nil {
 			return err
 		}
 		return serve(ctx, &api.Server{
-			Store:   store.New(pool),
-			Auth:    auth.New(pool),
-			Log:     slog.New(slog.NewJSONHandler(os.Stderr, nil)),
-			Version: version,
+			Store:      store.New(pool),
+			Auth:       auth.New(pool),
+			Log:        slog.New(slog.NewJSONHandler(os.Stderr, nil)),
+			Version:    version,
+			AdminToken: adminToken,
 		})
 
 	case args[0] == "migrate":
