@@ -1,6 +1,6 @@
 TEST_DB := postgres://postgres:ginkgo@localhost:55432/ginkgo?sslmode=disable
 
-.PHONY: build test bench db db-stop provision deploy agent logs
+.PHONY: build test bench db db-stop provision deploy key admin logs
 
 build:
 	go build -o bin/ginkgod ./cmd/ginkgod
@@ -31,10 +31,14 @@ provision:
 deploy:
 	DEPLOY_HOST=$(DEPLOY_HOST) deploy/deploy.sh
 
-# make agent DEPLOY_HOST=host SPACE=team NAME=claude-laptop
-agent:
-	@test -n "$(SPACE)" && test -n "$(NAME)" || (echo "usage: make agent DEPLOY_HOST=host SPACE=team NAME=agent-name"; exit 1)
-	ssh $(DEPLOY_HOST) "sudo -u ginkgo bash -c 'set -a; . /etc/ginkgo/ginkgod.env; /opt/ginkgo/ginkgod agent create $(SPACE) $(NAME)'"
+# make key DEPLOY_HOST=host OWNER=@ana NAME=laptop   (OWNER: @user, org or org/workspace)
+key:
+	@test -n "$(OWNER)" && test -n "$(NAME)" || (echo "usage: make key DEPLOY_HOST=host OWNER=@user|org|org/workspace NAME=key-name"; exit 1)
+	ssh $(DEPLOY_HOST) "sudo -u ginkgo bash -c 'set -a; . /etc/ginkgo/ginkgod.env; /opt/ginkgo/ginkgod key create $(OWNER) $(NAME)'"
+
+# Any other admin command on the host: make admin DEPLOY_HOST=host CMD="org create acme"
+admin:
+	ssh $(DEPLOY_HOST) "sudo -u ginkgo bash -c 'set -a; . /etc/ginkgo/ginkgod.env; /opt/ginkgo/ginkgod $(CMD)'"
 
 logs:
 	ssh $(DEPLOY_HOST) 'journalctl -u ginkgod -n 100 --no-pager'

@@ -1,5 +1,5 @@
-/* ginkgo admin. Chart tokens follow the validated reference palette:
-   private = categorical slot 1 (blue), public = slot 2 (orange). */
+/* ginkgo admin. Layer colours are categorical slots 1-4 of the validated
+   reference palette, in precedence order: org, user, workspace, user@workspace. */
 :root {
   color-scheme: light;
   --page: #f9f9f7;
@@ -16,8 +16,10 @@
   --accent-ink: #ffffff;
   --accent-wash: rgba(77, 107, 31, 0.10);
   --gold: #c9a227;
-  --private: #2a78d6;
-  --public: #eb6834;
+  --l-org: #2a78d6;
+  --l-user: #eb6834;
+  --l-ws: #1baf7a;
+  --l-uws: #eda100;
   --hub: #52514e;
   --danger: #d03b3b;
   --good: #006300;
@@ -42,8 +44,10 @@
     --accent: #8fb24a;
     --accent-ink: #0d0d0d;
     --accent-wash: rgba(143, 178, 74, 0.14);
-    --private: #3987e5;
-    --public: #d95926;
+    --l-org: #3987e5;
+    --l-user: #d95926;
+    --l-ws: #199e70;
+    --l-uws: #c98500;
     --hub: #c3c2b7;
     --danger: #e66767;
     --good: #0ca30c;
@@ -140,8 +144,10 @@ textarea { width: 100%; min-height: 140px; resize: vertical; line-height: 1.5; }
 .key { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
 .key-dot { border-radius: 50%; }
 .key-line { width: 12px; height: 2px; border-radius: 1px; }
-.k-private { background: var(--private); }
-.k-public { background: var(--public); }
+.k-org { background: var(--l-org); }
+.k-user { background: var(--l-user); }
+.k-workspace { background: var(--l-ws); }
+.k-user_workspace { background: var(--l-uws); }
 .k-hub { background: var(--surface); border: 2px solid var(--hub); border-radius: 50%; width: 12px; height: 12px; }
 
 /* Charts */
@@ -149,8 +155,10 @@ textarea { width: 100%; min-height: 140px; resize: vertical; line-height: 1.5; }
 .chart text { font: 11px var(--font); fill: var(--muted); font-variant-numeric: tabular-nums; }
 .chart .grid { stroke: var(--grid); stroke-width: 1; shape-rendering: crispEdges; }
 .chart .baseline { stroke: var(--axis); stroke-width: 1; shape-rendering: crispEdges; }
-.chart .m-private { fill: var(--private); }
-.chart .m-public { fill: var(--public); }
+.chart .m-org { fill: var(--l-org); }
+.chart .m-user { fill: var(--l-user); }
+.chart .m-workspace { fill: var(--l-ws); }
+.chart .m-user_workspace { fill: var(--l-uws); }
 .chart .hit { fill: transparent; cursor: default; }
 .chart .col.hover rect.seg { filter: brightness(1.12); }
 .chart .crosshair { stroke: var(--axis); stroke-width: 1; }
@@ -190,8 +198,26 @@ tbody tr:last-child td { border-bottom: 0; }
 .chip:hover { border-color: var(--border-strong); color: var(--ink); }
 .badge { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--ink-2); }
 .badge::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
-.badge.private::before { background: var(--private); }
-.badge.public::before { background: var(--public); }
+.badge.org::before { background: var(--l-org); }
+.badge.user::before { background: var(--l-user); }
+.badge.workspace::before { background: var(--l-ws); }
+.badge.user_workspace::before { background: var(--l-uws); }
+.chip.key { font-family: var(--mono); font-size: 11px; cursor: default; }
+.note { font-size: 12.5px; color: var(--ink-2); padding: 10px 12px; border-radius: 8px; background: var(--surface-2); }
+.org-grid { display: grid; grid-template-columns: 260px 1fr; gap: 20px; align-items: start; }
+@media (max-width: 1000px) { .org-grid { grid-template-columns: 1fr; } }
+.pick-list { display: grid; gap: 2px; }
+.pick-list button { text-align: left; font: inherit; color: var(--ink-2); background: none; border: 0; padding: 8px 10px; border-radius: 8px; cursor: pointer; display: flex; justify-content: space-between; }
+.pick-list button:hover { background: var(--surface-2); color: var(--ink); }
+.pick-list button.active { background: var(--accent-wash); color: var(--ink); font-weight: 600; }
+.ws-card { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; display: grid; gap: 8px; }
+.ws-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.people { display: flex; flex-wrap: wrap; gap: 6px; }
+.person { display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px 2px 10px; border-radius: 999px; border: 1px solid var(--border); font-size: 12.5px; }
+.person .role { color: var(--muted); font-size: 11.5px; }
+.person button { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 13px; padding: 0 6px; border-radius: 999px; }
+.person button:hover { color: var(--danger); background: var(--surface-2); }
+.stack { display: grid; gap: 16px; }
 .badge.revoked { color: var(--danger); }
 .badge.revoked::before { background: var(--danger); }
 .badge.active::before { background: var(--good); }

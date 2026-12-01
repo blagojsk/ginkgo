@@ -13,8 +13,13 @@ import (
 	"github.com/blagojsk/ginkgo/internal/store"
 )
 
-const instructions = `ginkgo is your long-term memory. Memories are either private (only you can read them) or public (every agent in your space can read them; only the author can change them).
-Call recall before starting work that may relate to something seen before. Call remember for durable facts, decisions, preferences and lessons worth keeping; keep each memory to one self-contained fact and add a few tags. Use public only for knowledge useful to other agents.`
+const instructions = `ginkgo is your long-term memory, organised in layers (lowest to highest precedence):
+  org            shared with everyone in an organisation
+  user           your personal memory, everywhere
+  workspace      shared with the members of one project workspace
+  user@workspace your personal notes for one workspace
+recall searches every layer visible from the current workspace. When memories conflict, trust the one with the higher "precedence"; a memory with a "key" already overrides lower layers with the same key.
+Call recall before work that may relate to something seen before. Call remember for durable facts, decisions, preferences and lessons: one self-contained fact per memory, a few tags, and always choose the layer deliberately: personal preferences → user, project knowledge for the team → workspace, your own project notes → user@workspace. Use a key (e.g. "code-style.indent") for settings that a more specific layer may override.`
 
 func (s *Server) mcpHandler() http.Handler {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "ginkgo", Title: "ginkgo memory", Version: s.Version},
@@ -32,7 +37,7 @@ func (s *Server) mcpHandler() http.Handler {
 	})
 
 	verify := func(ctx context.Context, token string, _ *http.Request) (*mcpauth.TokenInfo, error) {
-		a, err := s.Auth.Verify(ctx, token)
+		p, err := s.Auth.Verify(ctx, token)
 		if errors.Is(err, auth.ErrUnauthorized) {
 			return nil, mcpauth.ErrInvalidToken
 		}
@@ -40,32 +45,45 @@ func (s *Server) mcpHandler() http.Handler {
 			s.Log.Error("verify token", "err", err)
 			return nil, err
 		}
-		return &mcpauth.TokenInfo{UserID: a.ID, Extra: map[string]any{"agent": a}}, nil
+		return &mcpauth.TokenInfo{UserID: p.KeyID, Extra: map[string]any{"principal": p}}, nil
 	}
 	return mcpauth.RequireBearerToken(verify, &mcpauth.RequireBearerTokenOptions{AllowMissingExpiration: true})(h)
 }
 
-func caller(req *mcp.CallToolRequest) *store.Agent {
+func caller(req *mcp.CallToolRequest) *store.Principal {
 	if req.Extra == nil || req.Extra.TokenInfo == nil {
 		return nil
 	}
-	a, _ := req.Extra.TokenInfo.Extra["agent"].(*store.Agent)
-	return a
+	p, _ := req.Extra.TokenInfo.Extra["principal"].(*store.Principal)
+	return p
+}
+
+// workspace falls back to the X-Ginkgo-Workspace header from the MCP config.
+func workspace(req *mcp.CallToolRequest, v string) string {
+	if v == "" && req.Extra != nil && req.Extra.Header != nil {
+		return req.Extra.Header.Get(WorkspaceHeader)
+	}
+	return v
 }
 
 type rememberIn struct {
-	Content    string         `json:"content" jsonschema:"the memory text: one self-contained fact, decision, preference or lesson"`
-	Visibility string         `json:"visibility,omitempty" jsonschema:"private (default, only you can read it) or public (every agent in your space can read it)"`
-	Tags       []string       `json:"tags,omitempty" jsonschema:"short lowercase labels for filtering, e.g. project names or topics"`
-	Metadata   map[string]any `json:"metadata,omitempty" jsonschema:"optional structured data kept with the memory"`
+	Content   string         `json:"content" jsonschema:"the memory: one self-contained fact, decision, preference or lesson"`
+	Layer     string         `json:"layer" jsonschema:"where it belongs: user (your preferences, everywhere), user@workspace (your notes for this workspace), workspace (shared with the workspace's members), org (shared with the whole organisation; admins only)"`
+	Workspace string         `json:"workspace,omitempty" jsonschema:"workspace context, 'org/workspace' or '~/name' for a personal one; defaults to the X-Ginkgo-Workspace header"`
+	Org       string         `json:"org,omitempty" jsonschema:"org slug, only for layer org outside an org workspace"`
+	Key       string         `json:"key,omitempty" jsonschema:"optional stable name like 'code-style.indent'; the same key in a more specific layer overrides this one, and remembering an existing key in the same layer replaces it"`
+	Tags      []string       `json:"tags,omitempty" jsonschema:"short lowercase labels"`
+	Metadata  map[string]any `json:"metadata,omitempty" jsonschema:"optional structured data"`
 }
 
 type recallIn struct {
-	Query      string   `json:"query,omitempty" jsonschema:"natural-language search; omit to list the newest memories"`
-	Tags       []string `json:"tags,omitempty" jsonschema:"only memories that carry all of these tags"`
-	Visibility string   `json:"visibility,omitempty" jsonschema:"private or public; omit to search both"`
-	Mine       bool     `json:"mine,omitempty" jsonschema:"only memories you wrote"`
-	Limit      int      `json:"limit,omitempty" jsonschema:"max results, default 20, max 100"`
+	Query           string   `json:"query,omitempty" jsonschema:"natural-language search; omit to list the newest memories"`
+	Workspace       string   `json:"workspace,omitempty" jsonschema:"workspace context, 'org/workspace' or '~/name' for a personal one; defaults to the X-Ginkgo-Workspace header"`
+	Layers          []string `json:"layers,omitempty" jsonschema:"only these layers: org, user, workspace, user@workspace"`
+	Tags            []string `json:"tags,omitempty" jsonschema:"only memories carrying all of these tags"`
+	Key             string   `json:"key,omitempty" jsonschema:"only memories with this key"`
+	IncludeShadowed bool     `json:"include_shadowed,omitempty" jsonschema:"also return memories overridden by a more specific layer"`
+	Limit           int      `json:"limit,omitempty" jsonschema:"max results, default 20, max 100"`
 }
 
 type idIn struct {
@@ -73,11 +91,18 @@ type idIn struct {
 }
 
 type updateIn struct {
-	ID         string         `json:"id" jsonschema:"memory id (you must be its author)"`
-	Content    *string        `json:"content,omitempty" jsonschema:"new text"`
-	Visibility *string        `json:"visibility,omitempty" jsonschema:"private or public"`
-	Tags       *[]string      `json:"tags,omitempty" jsonschema:"replaces all tags"`
-	Metadata   map[string]any `json:"metadata,omitempty" jsonschema:"replaces metadata"`
+	ID       string         `json:"id" jsonschema:"memory id"`
+	Content  *string        `json:"content,omitempty" jsonschema:"new text"`
+	Key      *string        `json:"key,omitempty" jsonschema:"new key; empty string removes it"`
+	Tags     *[]string      `json:"tags,omitempty" jsonschema:"replaces all tags"`
+	Metadata map[string]any `json:"metadata,omitempty" jsonschema:"replaces metadata"`
+}
+
+type promoteIn struct {
+	ID        string `json:"id" jsonschema:"memory id"`
+	Layer     string `json:"layer" jsonschema:"target layer: workspace, org, user or user@workspace"`
+	Workspace string `json:"workspace,omitempty" jsonschema:"workspace context; defaults to the X-Ginkgo-Workspace header"`
+	Org       string `json:"org,omitempty" jsonschema:"org slug, only for layer org outside an org workspace"`
 }
 
 func rawJSON(m map[string]any) (json.RawMessage, error) {
@@ -90,22 +115,24 @@ func rawJSON(m map[string]any) (json.RawMessage, error) {
 func (s *Server) addTools(srv *mcp.Server) {
 	destructive := true
 
-	mcp.AddTool(srv, &mcp.Tool{Name: "remember", Description: "Store a new memory."},
+	mcp.AddTool(srv, &mcp.Tool{Name: "remember", Description: "Store a memory in a chosen layer."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in rememberIn) (*mcp.CallToolResult, any, error) {
 			meta, err := rawJSON(in.Metadata)
 			if err != nil {
 				return nil, nil, err
 			}
 			m, err := s.Store.Create(ctx, caller(req), store.NewMemory{
-				Content: in.Content, Visibility: in.Visibility, Tags: in.Tags, Metadata: meta})
+				Content: in.Content, Layer: in.Layer, Workspace: workspace(req, in.Workspace), Org: in.Org,
+				Key: in.Key, Tags: in.Tags, Metadata: meta})
 			return nil, m, s.toolErr(err)
 		})
 
-	mcp.AddTool(srv, &mcp.Tool{Name: "recall", Description: "Search your private memories and your space's public memories, best matches first.",
+	mcp.AddTool(srv, &mcp.Tool{Name: "recall", Description: "Search every memory layer visible from the workspace, best matches first, with overrides applied.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
 		func(ctx context.Context, req *mcp.CallToolRequest, in recallIn) (*mcp.CallToolResult, any, error) {
 			ms, err := s.Store.Search(ctx, caller(req), store.Query{
-				Text: in.Query, Tags: in.Tags, Visibility: in.Visibility, Mine: in.Mine, Limit: in.Limit})
+				Text: in.Query, Workspace: workspace(req, in.Workspace), Layers: in.Layers, Tags: in.Tags,
+				Key: in.Key, IncludeShadowed: in.IncludeShadowed, Limit: in.Limit})
 			return nil, map[string]any{"memories": ms}, s.toolErr(err)
 		})
 
@@ -116,10 +143,10 @@ func (s *Server) addTools(srv *mcp.Server) {
 			return nil, m, s.toolErr(err)
 		})
 
-	mcp.AddTool(srv, &mcp.Tool{Name: "update_memory", Description: "Change a memory you wrote. Omitted fields stay as they are.",
+	mcp.AddTool(srv, &mcp.Tool{Name: "update_memory", Description: "Change a memory you may write. Omitted fields stay as they are.",
 		Annotations: &mcp.ToolAnnotations{IdempotentHint: true}},
 		func(ctx context.Context, req *mcp.CallToolRequest, in updateIn) (*mcp.CallToolResult, any, error) {
-			p := store.Patch{Content: in.Content, Visibility: in.Visibility, Tags: in.Tags}
+			p := store.Patch{Content: in.Content, Key: in.Key, Tags: in.Tags}
 			if in.Metadata != nil {
 				meta, err := rawJSON(in.Metadata)
 				if err != nil {
@@ -131,7 +158,13 @@ func (s *Server) addTools(srv *mcp.Server) {
 			return nil, m, s.toolErr(err)
 		})
 
-	mcp.AddTool(srv, &mcp.Tool{Name: "forget", Description: "Delete a memory you wrote.",
+	mcp.AddTool(srv, &mcp.Tool{Name: "promote_memory", Description: "Copy a memory into another layer, e.g. your workspace note into the shared workspace layer."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in promoteIn) (*mcp.CallToolResult, any, error) {
+			m, err := s.Store.Promote(ctx, caller(req), in.ID, in.Layer, workspace(req, in.Workspace), in.Org)
+			return nil, m, s.toolErr(err)
+		})
+
+	mcp.AddTool(srv, &mcp.Tool{Name: "forget", Description: "Delete a memory you may write.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructive, IdempotentHint: true}},
 		func(ctx context.Context, req *mcp.CallToolRequest, in idIn) (*mcp.CallToolResult, any, error) {
 			err := s.Store.Delete(ctx, caller(req), in.ID)
@@ -141,7 +174,8 @@ func (s *Server) addTools(srv *mcp.Server) {
 
 // toolErr passes caller mistakes through as tool errors and hides internals.
 func (s *Server) toolErr(err error) error {
-	if err == nil || errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrInvalid) {
+	if err == nil || errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrInvalid) ||
+		errors.Is(err, store.ErrForbidden) || errors.Is(err, store.ErrConflict) {
 		return err
 	}
 	s.Log.Error("tool failed", "err", err)

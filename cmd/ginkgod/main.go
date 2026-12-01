@@ -1,10 +1,9 @@
 // Command ginkgod is the ginkgo memory server and its admin CLI.
 //
-//	ginkgod serve                         run the server (applies migrations first)
-//	ginkgod migrate                       apply migrations and exit
-//	ginkgod agent create <space> <name>   create an agent and print its API key once
-//	ginkgod agent revoke <space> <name>   revoke an agent's key
-//	ginkgod agent list                    list agents
+//	ginkgod serve      run the server (applies migrations first)
+//	ginkgod migrate    apply migrations and exit
+//
+// plus directory and key commands; run ginkgod without arguments for the list.
 //
 // Configuration comes from the environment:
 //
@@ -23,6 +22,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -36,12 +36,18 @@ import (
 var version = "dev"
 
 const usage = `usage:
-  ginkgod serve
-  ginkgod migrate
-  ginkgod agent create <space> <name>
-  ginkgod agent revoke <space> <name>
-  ginkgod agent list
-  ginkgod version`
+  ginkgod serve | migrate | version
+  ginkgod org create <slug> [name]
+  ginkgod org add-member <org> <user> [owner|admin|member]
+  ginkgod org remove-member <org> <user>
+  ginkgod user create <handle> [name]
+  ginkgod workspace create <org>/<slug> [name]
+  ginkgod workspace add-member <org>/<slug> <user> [writer|reader]
+  ginkgod workspace remove-member <org>/<slug> <user>
+  ginkgod key create @<user> <name>          key acting as the user
+  ginkgod key create <org>[/<workspace>] <name>  org key, optionally pinned to a workspace
+  ginkgod key revoke <key-id>
+  ginkgod key list`
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -95,32 +101,113 @@ func run(args []string) error {
 
 	case args[0] == "migrate":
 		return db.Migrate(ctx, pool)
+	}
+	return admin(ctx, store.New(pool), auth.New(pool), args)
+}
 
-	case len(args) == 4 && args[0] == "agent" && args[1] == "create":
-		a, key, err := auth.CreateAgent(ctx, pool, args[2], args[3])
+func admin(ctx context.Context, st *store.Store, au *auth.Auth, args []string) error {
+	arg := func(i int) string {
+		if i < len(args) {
+			return args[i]
+		}
+		return ""
+	}
+	cmd := strings.Join(args[:min(2, len(args))], " ")
+	need := func(n int) error {
+		if len(args) < n {
+			return errors.New(usage)
+		}
+		return nil
+	}
+	if err := need(2); err != nil {
+		return err
+	}
+	switch cmd {
+	case "org create":
+		if err := need(3); err != nil {
+			return err
+		}
+		o, err := st.CreateOrg(ctx, arg(2), strings.Join(args[min(3, len(args)):], " "))
+		if err == nil {
+			fmt.Println("created org", o.Slug)
+		}
+		return err
+	case "org add-member":
+		if err := need(4); err != nil {
+			return err
+		}
+		return st.SetOrgMember(ctx, arg(2), strings.TrimPrefix(arg(3), "@"), arg(4))
+	case "org remove-member":
+		if err := need(4); err != nil {
+			return err
+		}
+		return st.RemoveOrgMember(ctx, arg(2), strings.TrimPrefix(arg(3), "@"))
+	case "user create":
+		if err := need(3); err != nil {
+			return err
+		}
+		u, err := st.CreateUser(ctx, strings.TrimPrefix(arg(2), "@"), strings.Join(args[min(3, len(args)):], " "))
+		if err == nil {
+			fmt.Println("created user @" + u.Handle)
+		}
+		return err
+	case "workspace create":
+		if err := need(3); err != nil {
+			return err
+		}
+		w, err := st.CreateWorkspace(ctx, arg(2), strings.Join(args[min(3, len(args)):], " "))
+		if err == nil {
+			fmt.Println("created workspace", w.Path)
+		}
+		return err
+	case "workspace add-member":
+		if err := need(4); err != nil {
+			return err
+		}
+		return st.SetWorkspaceMember(ctx, arg(2), strings.TrimPrefix(arg(3), "@"), arg(4))
+	case "workspace remove-member":
+		if err := need(4); err != nil {
+			return err
+		}
+		return st.RemoveWorkspaceMember(ctx, arg(2), strings.TrimPrefix(arg(3), "@"))
+	case "key create":
+		if err := need(4); err != nil {
+			return err
+		}
+		var (
+			k   *auth.Key
+			key string
+			err error
+		)
+		if h, ok := strings.CutPrefix(arg(2), "@"); ok {
+			k, key, err = au.CreateUserKey(ctx, h, strings.Join(args[3:], " "))
+		} else {
+			k, key, err = au.CreateOrgKey(ctx, arg(2), strings.Join(args[3:], " "))
+		}
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stderr, "created agent %q in space %q (id %s)\nAPI key (shown once):\n", a.Name, args[2], a.ID)
+		fmt.Fprintf(os.Stderr, "created %s key %q for %s (id %s)\nAPI key (shown once):\n", k.Kind, k.Name, k.Owner, k.ID)
 		fmt.Println(key)
 		return nil
-
-	case len(args) == 4 && args[0] == "agent" && args[1] == "revoke":
-		return auth.RevokeAgent(ctx, pool, args[2], args[3])
-
-	case len(args) == 2 && args[0] == "agent" && args[1] == "list":
-		rows, err := auth.ListAgents(ctx, pool)
+	case "key revoke":
+		if err := need(3); err != nil {
+			return err
+		}
+		return au.RevokeKey(ctx, arg(2))
+	case "key list":
+		ks, err := au.ListKeys(ctx)
 		if err != nil {
 			return err
 		}
 		tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(tw, "SPACE\tAGENT\tMEMORIES\tCREATED\tSTATUS")
-		for _, r := range rows {
+		fmt.Fprintln(tw, "ID\tOWNER\tKIND\tNAME\tCREATED\tSTATUS")
+		for _, k := range ks {
 			status := "active"
-			if r.Revoked != nil {
-				status = "revoked " + r.Revoked.Format(time.DateOnly)
+			if k.RevokedAt != nil {
+				status = "revoked " + k.RevokedAt.Format(time.DateOnly)
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\n", r.Space, r.Name, r.Memories, r.Created.Format(time.DateOnly), status)
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", k.ID, k.Owner, k.Kind, k.Name, k.CreatedAt.Format(time.DateOnly), status)
 		}
 		return tw.Flush()
 	}

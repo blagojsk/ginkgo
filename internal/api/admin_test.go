@@ -65,34 +65,26 @@ func TestAdminDisabledWithoutToken(t *testing.T) {
 }
 
 func TestAdmin(t *testing.T) {
-	e, pool := setup(t)
-	aliceKey := newAgent(t, pool, "team", "alice")
-	bobKey := newAgent(t, pool, "team", "bob")
-	e.do(aliceKey, "POST", "/v1/memories", store.NewMemory{Content: "alice secret", Tags: []string{"x"}}, nil)
-	e.do(bobKey, "POST", "/v1/memories", store.NewMemory{Content: "bob secret"}, nil)
-	var pub store.Memory
-	e.do(aliceKey, "POST", "/v1/memories", store.NewMemory{Content: "<img src=x onerror=alert(1)>", Visibility: "public", Tags: []string{"x", "y"}}, &pub)
+	e, _ := setup(t)
+	w := build(t, e)
+	xss := e.remember(w.ana, store.NewMemory{Layer: "workspace", Workspace: "acme/payments",
+		Content: "<img src=x onerror=alert(1)>", Tags: []string{"x"}})
 
 	a := newAdmin(t, e)
-
-	// Not signed in / wrong token / agent key.
 	if res, _ := a.req("GET", "/admin/api/stats", nil, nil); res.StatusCode != 401 {
 		t.Errorf("stats without session: %d", res.StatusCode)
 	}
 	if res, _ := a.req("POST", "/admin/login", map[string]string{"token": "wrong"}, nil); res.StatusCode != 401 {
 		t.Errorf("wrong token: %d", res.StatusCode)
 	}
-	if res, _ := a.req("GET", "/admin/api/stats", nil, map[string]string{"Authorization": "Bearer " + aliceKey}); res.StatusCode != 401 {
-		t.Errorf("agent key on admin api: %d", res.StatusCode)
+	if res, _ := a.req("GET", "/admin/api/stats", nil, map[string]string{"Authorization": "Bearer " + w.ana}); res.StatusCode != 401 {
+		t.Errorf("user key on admin api: %d", res.StatusCode)
 	}
-
-	// UI is served with a strict CSP.
 	res, body := a.req("GET", "/admin/", nil, nil)
 	if res.StatusCode != 200 || !strings.Contains(res.Header.Get("Content-Security-Policy"), "script-src 'self'") || !bytes.Contains(body, []byte("app.js")) {
 		t.Errorf("ui: %d csp=%q", res.StatusCode, res.Header.Get("Content-Security-Policy"))
 	}
 
-	// Sign in.
 	res, _ = a.req("POST", "/admin/login", map[string]string{"token": adminToken}, nil)
 	if res.StatusCode != 200 {
 		t.Fatalf("login: %d", res.StatusCode)
@@ -101,78 +93,92 @@ func TestAdmin(t *testing.T) {
 		t.Errorf("cookie: %s", ck)
 	}
 
-	// Admin sees both agents' private memories and the public one.
-	var list struct{ Memories []store.AdminMemory }
-	_, body = a.req("GET", "/admin/api/memories", nil, nil)
-	json.Unmarshal(body, &list) //nolint:errcheck
-	if len(list.Memories) != 3 {
-		t.Errorf("admin list: %d memories", len(list.Memories))
+	// B1: the operator browses shared layers only...
+	var l list
+	_, body = a.req("GET", "/admin/api/memories?limit=100", nil, nil)
+	json.Unmarshal(body, &l) //nolint:errcheck
+	for _, m := range l.Memories {
+		if m.Layer != "org" && m.Layer != "workspace" {
+			t.Errorf("operator saw a %s memory: %q", m.Layer, m.Content)
+		}
 	}
-	_, body = a.req("GET", "/admin/api/memories?visibility=private", nil, nil)
-	json.Unmarshal(body, &list) //nolint:errcheck
-	if len(list.Memories) != 2 {
-		t.Errorf("admin private list: %d", len(list.Memories))
+	if len(l.Memories) != 4 { // org, payments, web, xss
+		t.Errorf("operator shared list: %d", len(l.Memories))
 	}
-
+	for _, id := range []string{w.anaUser.ID, w.anaPay.ID, w.bobUser.ID, w.anaNotes.ID} {
+		if res, _ := a.req("GET", "/admin/api/memories/"+id, nil, nil); res.StatusCode != 404 {
+			t.Errorf("operator GET personal memory: %d", res.StatusCode)
+		}
+		if res, _ := a.req("DELETE", "/admin/api/memories/"+id, nil, nil); res.StatusCode != 404 {
+			t.Errorf("operator DELETE personal memory: %d", res.StatusCode)
+		}
+	}
+	if res, _ := a.req("GET", "/admin/api/memories?layer=user", nil, nil); res.StatusCode != 400 {
+		t.Errorf("operator layer=user: %d", res.StatusCode)
+	}
+	// ...but sees counts for every layer.
 	var st store.Stats
 	_, body = a.req("GET", "/admin/api/stats", nil, nil)
 	json.Unmarshal(body, &st) //nolint:errcheck
-	if st.Memories != 3 || st.Private != 2 || st.Public != 1 || st.AgentsActive != 2 || len(st.Daily) != 30 || st.TopTags[0].Tag != "x" {
+	if st.Layers.Org != 1 || st.Layers.Workspace != 3 || st.Layers.User != 3 || st.Layers.UserWorkspace != 2 || len(st.Daily) != 30 || st.Users != 4 {
 		t.Errorf("stats: %+v", st)
 	}
-
 	var g store.Graph
 	_, body = a.req("GET", "/admin/api/graph", nil, nil)
 	json.Unmarshal(body, &g) //nolint:errcheck
-	if len(g.Memories) != 3 || len(g.Tags) != 2 {
-		t.Errorf("graph: %d memories %d tags", len(g.Memories), len(g.Tags))
+	if len(g.Memories) != 4 {
+		t.Errorf("graph: %d memories", len(g.Memories))
 	}
 
-	// Cross-site state change is rejected even with a valid session.
-	if res, _ := a.req("DELETE", "/admin/api/memories/"+pub.ID, nil, map[string]string{"Sec-Fetch-Site": "cross-site"}); res.StatusCode != 403 {
+	// CSRF: cross-site writes are rejected even with a valid session.
+	if res, _ := a.req("DELETE", "/admin/api/memories/"+xss.ID, nil, map[string]string{"Sec-Fetch-Site": "cross-site"}); res.StatusCode != 403 {
 		t.Errorf("cross-site delete: %d", res.StatusCode)
 	}
-
-	// Admin edit: tags only; content stays.
-	res, body = a.req("PATCH", "/admin/api/memories/"+pub.ID, map[string]any{"tags": []string{"z"}}, nil)
-	var m store.Memory
-	json.Unmarshal(body, &m) //nolint:errcheck
-	if res.StatusCode != 200 || m.Content != pub.Content || len(m.Tags) != 1 || m.Tags[0] != "z" {
-		t.Errorf("admin patch: %d %+v", res.StatusCode, m)
-	}
-
 	// The admin cookie grants nothing on the agent API.
 	if res, _ := a.req("GET", "/v1/me", nil, nil); res.StatusCode != 401 {
 		t.Errorf("admin cookie on /v1: %d", res.StatusCode)
 	}
 
-	// Create an agent through the UI API; its key works on /v1.
+	// Directory management through the UI API.
+	for _, step := range []struct {
+		method, path string
+		body         any
+		want         int
+	}{
+		{"POST", "/admin/api/users", map[string]string{"handle": "dan"}, 201},
+		{"POST", "/admin/api/users", map[string]string{"handle": "dan"}, 409},
+		{"POST", "/admin/api/users", map[string]string{"handle": "Bad Name"}, 400},
+		{"POST", "/admin/api/orgs/acme/members", map[string]string{"user": "dan", "role": "member"}, 200},
+		{"POST", "/admin/api/orgs/acme/workspaces", map[string]string{"slug": "infra"}, 201},
+		{"POST", "/admin/api/workspaces/acme/infra/members", map[string]string{"user": "dan", "role": "writer"}, 200},
+		{"POST", "/admin/api/workspaces/acme/infra/members", map[string]string{"user": "eve"}, 400}, // not in the org
+	} {
+		if res, body := a.req(step.method, step.path, step.body, nil); res.StatusCode != step.want {
+			t.Errorf("%s %s: got %d want %d (%s)", step.method, step.path, res.StatusCode, step.want, body)
+		}
+	}
 	var created struct {
-		Agent store.Agent
-		Key   string
+		Key    auth.Key
+		Secret string
 	}
-	res, body = a.req("POST", "/admin/api/agents", map[string]string{"space": "team", "name": "carol"}, nil)
+	res, body = a.req("POST", "/admin/api/keys", map[string]string{"owner": "@dan", "name": "laptop"}, nil)
 	json.Unmarshal(body, &created) //nolint:errcheck
-	if res.StatusCode != 201 || !strings.HasPrefix(created.Key, "gk_") {
-		t.Fatalf("create agent: %d %s", res.StatusCode, body)
+	if res.StatusCode != 201 || !strings.HasPrefix(created.Secret, "gk_") {
+		t.Fatalf("create key: %d %s", res.StatusCode, body)
 	}
-	if res, _ := a.req("POST", "/admin/api/agents", map[string]string{"space": "team", "name": "carol"}, nil); res.StatusCode != 409 {
-		t.Errorf("duplicate agent: %d", res.StatusCode)
-	}
-	if c := e.do(created.Key, "GET", "/v1/me", nil, nil); c != 200 {
-		t.Errorf("new key: %d", c)
+	if c := e.do(created.Secret, "POST", "/v1/memories", store.NewMemory{Layer: "workspace", Workspace: "acme/infra", Content: "infra note"}, nil); c != 201 {
+		t.Errorf("dan writes infra: %d", c)
 	}
 	// Revoke takes effect immediately (cache evicted), not after the TTL.
-	if res, _ := a.req("POST", "/admin/api/agents/"+created.Agent.ID+"/revoke", nil, nil); res.StatusCode != 200 {
+	if res, _ := a.req("POST", "/admin/api/keys/"+created.Key.ID+"/revoke", nil, nil); res.StatusCode != 200 {
 		t.Errorf("revoke: %d", res.StatusCode)
 	}
-	if c := e.do(created.Key, "GET", "/v1/me", nil, nil); c != 401 {
+	if c := e.do(created.Secret, "GET", "/v1/me", nil, nil); c != 401 {
 		t.Errorf("revoked key still works: %d", c)
 	}
 
-	// Delete, then sign out.
-	if res, _ := a.req("DELETE", "/admin/api/memories/"+pub.ID, nil, nil); res.StatusCode != 204 {
-		t.Errorf("admin delete: %d", res.StatusCode)
+	if res, _ := a.req("DELETE", "/admin/api/memories/"+xss.ID, nil, nil); res.StatusCode != 204 {
+		t.Errorf("admin delete shared: %d", res.StatusCode)
 	}
 	a.req("POST", "/admin/logout", nil, nil)
 	if res, _ := a.req("GET", "/admin/api/stats", nil, nil); res.StatusCode != 401 {

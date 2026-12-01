@@ -19,9 +19,9 @@ from most general to most specific:
 
 | layer | scope | readable by | writable by |
 |---|---|---|---|
-| L1 `org` | organization global | every org member; the org's service keys | org `owner`/`admin` |
+| L1 `org` | organization global | every org member; the org's keys | org `owner`/`admin`; unpinned org keys |
 | L2 `user` | the user's global memory | that user only | that user |
-| L3 `workspace` | an org workspace (shared container) | that workspace's members; service keys pinned to it or unpinned | workspace members with write role |
+| L3 `workspace` | an org workspace (shared container) | that workspace's members; org keys pinned to it | members with the `writer` role; keys pinned to it |
 | L4 `user@workspace` | the user's personal layer inside a workspace | that user only, while they can see the workspace | that user |
 
 A personal workspace has no shared layer: its memories are L4 for its owner.

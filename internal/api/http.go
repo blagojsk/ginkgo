@@ -28,9 +28,20 @@ type Server struct {
 
 type ctxKey struct{}
 
-func agentFrom(ctx context.Context) *store.Agent {
-	a, _ := ctx.Value(ctxKey{}).(*store.Agent)
-	return a
+func principalFrom(ctx context.Context) *store.Principal {
+	p, _ := ctx.Value(ctxKey{}).(*store.Principal)
+	return p
+}
+
+// WorkspaceHeader sets a default workspace context for every call, so an
+// agent's MCP config can fix it once per project.
+const WorkspaceHeader = "X-Ginkgo-Workspace"
+
+func workspaceOr(r *http.Request, v string) string {
+	if v != "" {
+		return v
+	}
+	return r.Header.Get(WorkspaceHeader)
 }
 
 // Handler returns the full router.
@@ -47,8 +58,9 @@ func (s *Server) Handler() http.Handler {
 	v1.HandleFunc("GET /v1/memories/{id}", s.get)
 	v1.HandleFunc("PATCH /v1/memories/{id}", s.update)
 	v1.HandleFunc("DELETE /v1/memories/{id}", s.delete)
+	v1.HandleFunc("POST /v1/memories/{id}/promote", s.promote)
 	v1.HandleFunc("POST /v1/search", s.search)
-	mux.Handle("/v1/", s.requireAgent(v1))
+	mux.Handle("/v1/", s.requireKey(v1))
 
 	mux.Handle("/mcp", s.mcpHandler())
 	if s.AdminToken != "" {
@@ -59,7 +71,7 @@ func (s *Server) Handler() http.Handler {
 	return mux
 }
 
-func (s *Server) requireAgent(next http.Handler) http.Handler {
+func (s *Server) requireKey(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if !ok {
@@ -67,7 +79,7 @@ func (s *Server) requireAgent(next http.Handler) http.Handler {
 			writeErr(w, http.StatusUnauthorized, "missing bearer token")
 			return
 		}
-		a, err := s.Auth.Verify(r.Context(), key)
+		p, err := s.Auth.Verify(r.Context(), key)
 		if err != nil {
 			if errors.Is(err, auth.ErrUnauthorized) {
 				writeErr(w, http.StatusUnauthorized, err.Error())
@@ -77,12 +89,13 @@ func (s *Server) requireAgent(next http.Handler) http.Handler {
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, a)))
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, p)))
 	})
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, agentFrom(r.Context()))
+	me, err := s.Store.Me(r.Context(), principalFrom(r.Context()))
+	s.respond(w, http.StatusOK, me, err)
 }
 
 func (s *Server) create(w http.ResponseWriter, r *http.Request) {
@@ -90,12 +103,13 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	m, err := s.Store.Create(r.Context(), agentFrom(r.Context()), in)
+	in.Workspace = workspaceOr(r, in.Workspace)
+	m, err := s.Store.Create(r.Context(), principalFrom(r.Context()), in)
 	s.respond(w, http.StatusCreated, m, err)
 }
 
 func (s *Server) get(w http.ResponseWriter, r *http.Request) {
-	m, err := s.Store.Get(r.Context(), agentFrom(r.Context()), r.PathValue("id"))
+	m, err := s.Store.Get(r.Context(), principalFrom(r.Context()), r.PathValue("id"))
 	s.respond(w, http.StatusOK, m, err)
 }
 
@@ -104,12 +118,12 @@ func (s *Server) update(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &p) {
 		return
 	}
-	m, err := s.Store.Update(r.Context(), agentFrom(r.Context()), r.PathValue("id"), p)
+	m, err := s.Store.Update(r.Context(), principalFrom(r.Context()), r.PathValue("id"), p)
 	s.respond(w, http.StatusOK, m, err)
 }
 
 func (s *Server) delete(w http.ResponseWriter, r *http.Request) {
-	err := s.Store.Delete(r.Context(), agentFrom(r.Context()), r.PathValue("id"))
+	err := s.Store.Delete(r.Context(), principalFrom(r.Context()), r.PathValue("id"))
 	if err == nil {
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -117,25 +131,33 @@ func (s *Server) delete(w http.ResponseWriter, r *http.Request) {
 	s.respond(w, 0, nil, err)
 }
 
+func (s *Server) promote(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Layer     string `json:"layer"`
+		Workspace string `json:"workspace"`
+		Org       string `json:"org"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	m, err := s.Store.Promote(r.Context(), principalFrom(r.Context()), r.PathValue("id"), in.Layer, workspaceOr(r, in.Workspace), in.Org)
+	s.respond(w, http.StatusCreated, m, err)
+}
+
 func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 	qs := r.URL.Query()
 	q := store.Query{
-		Visibility: qs.Get("visibility"),
-		Tags:       qs["tag"],
-		Before:     qs.Get("before"),
-		Mine:       qs.Get("mine") == "true",
+		Text:            qs.Get("q"),
+		Workspace:       workspaceOr(r, qs.Get("workspace")),
+		Layers:          qs["layer"],
+		Tags:            qs["tag"],
+		Key:             qs.Get("key"),
+		Before:          qs.Get("before"),
+		All:             qs.Get("all") == "true",
+		IncludeShadowed: qs.Get("include_shadowed") == "true",
 	}
 	q.Limit, _ = strconv.Atoi(qs.Get("limit"))
-	var (
-		ms  []*store.Memory
-		err error
-	)
-	if text := qs.Get("q"); text != "" {
-		q.Text = text
-		ms, err = s.Store.Search(r.Context(), agentFrom(r.Context()), q)
-	} else {
-		ms, err = s.Store.List(r.Context(), agentFrom(r.Context()), q)
-	}
+	ms, err := s.Store.Search(r.Context(), principalFrom(r.Context()), q)
 	s.respond(w, http.StatusOK, map[string]any{"memories": ms}, err)
 }
 
@@ -144,7 +166,8 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &q) {
 		return
 	}
-	ms, err := s.Store.Search(r.Context(), agentFrom(r.Context()), q)
+	q.Workspace = workspaceOr(r, q.Workspace)
+	ms, err := s.Store.Search(r.Context(), principalFrom(r.Context()), q)
 	s.respond(w, http.StatusOK, map[string]any{"memories": ms}, err)
 }
 
@@ -154,8 +177,12 @@ func (s *Server) respond(w http.ResponseWriter, status int, v any, err error) {
 		writeJSON(w, status, v)
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, store.ErrInvalid):
-		writeErr(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, store.ErrInvalid), errors.Is(err, auth.ErrBadRequest):
+		writeErr(w, http.StatusBadRequest, strings.TrimPrefix(err.Error(), "bad request\n"))
+	case errors.Is(err, store.ErrForbidden):
+		writeErr(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, store.ErrConflict):
+		writeErr(w, http.StatusConflict, err.Error())
 	default:
 		s.fail(w, err)
 	}

@@ -1,8 +1,9 @@
-// Package auth issues and verifies agent API keys.
+// Package auth issues and verifies API keys.
 //
-// A key is "gk_" + 43 base64url characters (32 random bytes). Only its SHA-256
-// is stored. Verified keys are cached in memory for CacheTTL so a request costs
-// no extra database round trip; a revoked key stops working within that TTL.
+// A key is "gk_" + 43 base64url characters (32 random bytes) and acts as a
+// user, or as an org (optionally pinned to one org workspace). Only its
+// SHA-256 is stored. Verified keys are cached for CacheTTL so a request costs
+// no extra round trip; revoking through this process evicts at once.
 package auth
 
 import (
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/blagojsk/ginkgo/internal/store"
@@ -26,7 +28,10 @@ const (
 	CacheTTL  = 60 * time.Second
 )
 
-var ErrUnauthorized = errors.New("invalid or revoked API key")
+var (
+	ErrUnauthorized = errors.New("invalid or revoked API key")
+	ErrBadRequest   = errors.New("bad request")
+)
 
 type Auth struct {
 	pool  *pgxpool.Pool
@@ -35,18 +40,16 @@ type Auth struct {
 }
 
 type cached struct {
-	agent   *store.Agent
+	p       *store.Principal
 	expires time.Time
 }
 
-func New(pool *pgxpool.Pool) *Auth {
-	return &Auth{pool: pool, cache: map[[32]byte]cached{}}
-}
+func New(pool *pgxpool.Pool) *Auth { return &Auth{pool: pool, cache: map[[32]byte]cached{}} }
 
 func hash(key string) [32]byte { return sha256.Sum256([]byte(key)) }
 
-// Verify resolves a key to its agent.
-func (a *Auth) Verify(ctx context.Context, key string) (*store.Agent, error) {
+// Verify resolves a key to its principal.
+func (a *Auth) Verify(ctx context.Context, key string) (*store.Principal, error) {
 	if !strings.HasPrefix(key, keyPrefix) || len(key) != len(keyPrefix)+43 {
 		return nil, ErrUnauthorized
 	}
@@ -56,135 +59,150 @@ func (a *Auth) Verify(ctx context.Context, key string) (*store.Agent, error) {
 	c, ok := a.cache[h]
 	a.mu.RUnlock()
 	if ok && now.Before(c.expires) {
-		return c.agent, nil
+		return c.p, nil
 	}
-
-	var ag store.Agent
+	var p store.Principal
+	var userID, handle, orgID, orgSlug, wsID, wsSlug *string
 	err := a.pool.QueryRow(ctx, `
-		SELECT id::text, name, space_id::text FROM agents
-		WHERE key_hash = $1 AND revoked_at IS NULL`, h[:]).Scan(&ag.ID, &ag.Name, &ag.SpaceID)
+		SELECT k.id::text, k.name, u.id::text, u.handle, o.id::text, o.slug, w.id::text, w.slug
+		FROM api_keys k
+		LEFT JOIN users u ON u.id = k.user_id
+		LEFT JOIN orgs o ON o.id = k.org_id
+		LEFT JOIN workspaces w ON w.id = k.workspace_id
+		WHERE k.key_hash = $1 AND k.revoked_at IS NULL`, h[:]).
+		Scan(&p.KeyID, &p.KeyName, &userID, &handle, &orgID, &orgSlug, &wsID, &wsSlug)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrUnauthorized
 	}
 	if err != nil {
 		return nil, err
 	}
+	deref := func(s *string) string {
+		if s == nil {
+			return ""
+		}
+		return *s
+	}
+	p.UserID, p.Handle, p.OrgID, p.OrgSlug, p.WorkspaceID = deref(userID), deref(handle), deref(orgID), deref(orgSlug), deref(wsID)
+	if wsSlug != nil {
+		p.Workspace = p.OrgSlug + "/" + *wsSlug
+	}
 	a.mu.Lock()
-	if len(a.cache) > 10000 { // crude bound; agents are few, keys are long-lived
+	if len(a.cache) > 10000 {
 		clear(a.cache)
 	}
-	a.cache[h] = cached{agent: &ag, expires: now.Add(CacheTTL)}
+	a.cache[h] = cached{p: &p, expires: now.Add(CacheTTL)}
 	a.mu.Unlock()
-	return &ag, nil
+	return &p, nil
 }
 
-// Evict drops an agent from the key cache so a revoke takes effect at once
-// in this process.
-func (a *Auth) Evict(agentID string) {
+func (a *Auth) evict(keyID string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for h, c := range a.cache {
-		if c.agent.ID == agentID {
+		if c.p.KeyID == keyID {
 			delete(a.cache, h)
 		}
 	}
 }
 
-// --- admin operations (CLI and management UI) ------------------------------
-
-// CreateAgent creates the space if needed and returns the new agent and its
-// key. The key is shown once; only its hash is kept.
-func CreateAgent(ctx context.Context, pool *pgxpool.Pool, space, name string) (*store.Agent, string, error) {
+func newKey() (string, [32]byte, error) {
 	var raw [32]byte
 	if _, err := rand.Read(raw[:]); err != nil {
-		return nil, "", err
+		return "", raw, err
 	}
 	key := keyPrefix + base64.RawURLEncoding.EncodeToString(raw[:])
-	h := hash(key)
+	return key, hash(key), nil
+}
 
-	var ag store.Agent
-	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO spaces (name) VALUES ($1) ON CONFLICT (name) DO NOTHING`, space); err != nil {
-			return err
-		}
-		return tx.QueryRow(ctx, `
-			INSERT INTO agents (space_id, name, key_hash)
-			SELECT id, $2, $3 FROM spaces WHERE name = $1
-			RETURNING id::text, name, space_id::text`, space, name, h[:]).Scan(&ag.ID, &ag.Name, &ag.SpaceID)
-	})
+type Key struct {
+	ID        string     `json:"id"`
+	Name      string     `json:"name"`
+	Owner     string     `json:"owner"` // "@handle", "org" or "org/workspace"
+	Kind      string     `json:"kind"`  // user | org | workspace
+	CreatedAt time.Time  `json:"created_at"`
+	RevokedAt *time.Time `json:"revoked_at"`
+}
+
+func badRequest(msg string) error { return errors.Join(ErrBadRequest, errors.New(msg)) }
+
+// CreateUserKey issues a key that acts as the user.
+func (a *Auth) CreateUserKey(ctx context.Context, handle, name string) (*Key, string, error) {
+	handle = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(handle), "@"))
+	return a.create(ctx, name, `
+		INSERT INTO api_keys (user_id, name, key_hash) SELECT id, $2, $3 FROM users WHERE handle = $1
+		RETURNING id::text, created_at`, handle, "@"+handle, "user")
+}
+
+// CreateOrgKey issues a key that acts as the org, or at the level of one of
+// its workspaces when owner is "org/workspace".
+func (a *Auth) CreateOrgKey(ctx context.Context, owner, name string) (*Key, string, error) {
+	owner = strings.ToLower(strings.TrimSpace(owner))
+	if !strings.Contains(owner, "/") {
+		return a.create(ctx, name, `
+			INSERT INTO api_keys (org_id, name, key_hash) SELECT id, $2, $3 FROM orgs WHERE slug = $1
+			RETURNING id::text, created_at`, owner, owner, "org")
+	}
+	return a.create(ctx, name, `
+		INSERT INTO api_keys (org_id, workspace_id, name, key_hash)
+		SELECT o.id, w.id, $2, $3 FROM orgs o JOIN workspaces w ON w.org_id = o.id
+		WHERE o.slug = split_part($1, '/', 1) AND w.slug = split_part($1, '/', 2)
+		RETURNING id::text, created_at`, owner, owner, "workspace")
+}
+
+func (a *Auth) create(ctx context.Context, name, sql, ownerArg, ownerLabel, kind string) (*Key, string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 128 {
+		return nil, "", badRequest("key name must be 1-128 characters")
+	}
+	key, h, err := newKey()
 	if err != nil {
 		return nil, "", err
 	}
-	return &ag, key, nil
+	k := Key{Name: name, Owner: ownerLabel, Kind: kind}
+	err = a.pool.QueryRow(ctx, sql, ownerArg, name, h[:]).Scan(&k.ID, &k.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, "", badRequest("no such " + kind)
+	}
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) && pe.Code == "23514" {
+		return nil, "", badRequest("invalid key")
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	return &k, key, nil
 }
 
-// RevokeAgent disables an agent's key. Its memories stay.
-func RevokeAgent(ctx context.Context, pool *pgxpool.Pool, space, name string) error {
-	tag, err := pool.Exec(ctx, `
-		UPDATE agents SET revoked_at = now()
-		WHERE name = $2 AND revoked_at IS NULL
-		  AND space_id = (SELECT id FROM spaces WHERE name = $1)`, space, name)
+func (a *Auth) RevokeKey(ctx context.Context, id string) error {
+	tag, err := a.pool.Exec(ctx, `UPDATE api_keys SET revoked_at = now() WHERE id::text = $1 AND revoked_at IS NULL`, id)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
-		return errors.New("no active agent with that name in that space")
+		return badRequest("no active key with that id")
 	}
+	a.evict(id)
 	return nil
 }
 
-type AgentRow struct {
-	ID       string     `json:"id"`
-	Name     string     `json:"name"`
-	SpaceID  string     `json:"space_id"`
-	Space    string     `json:"space"`
-	Created  time.Time  `json:"created_at"`
-	Revoked  *time.Time `json:"revoked_at"`
-	Memories int64      `json:"memories"`
-	Public   int64      `json:"public"`
-}
-
-func ListAgents(ctx context.Context, pool *pgxpool.Pool) ([]AgentRow, error) {
-	rows, err := pool.Query(ctx, `
-		SELECT a.id::text, a.name, s.id::text, s.name, a.created_at, a.revoked_at,
-		       (SELECT count(*) FROM memories m WHERE m.owner_id = a.id),
-		       (SELECT count(*) FROM memories m WHERE m.owner_id = a.id AND m.visibility = 'public')
-		FROM agents a JOIN spaces s ON s.id = a.space_id
-		ORDER BY s.name, a.name`)
+func (a *Auth) ListKeys(ctx context.Context) ([]Key, error) {
+	rows, err := a.pool.Query(ctx, `
+		SELECT k.id::text, k.name,
+		       CASE WHEN u.id IS NOT NULL THEN '@' || u.handle
+		            WHEN w.id IS NOT NULL THEN o.slug || '/' || w.slug ELSE o.slug END AS owner,
+		       CASE WHEN u.id IS NOT NULL THEN 'user' WHEN w.id IS NOT NULL THEN 'workspace' ELSE 'org' END,
+		       k.created_at, k.revoked_at
+		FROM api_keys k
+		LEFT JOIN users u ON u.id = k.user_id
+		LEFT JOIN orgs o ON o.id = k.org_id
+		LEFT JOIN workspaces w ON w.id = k.workspace_id
+		ORDER BY k.revoked_at IS NOT NULL, owner, k.name`)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (AgentRow, error) {
-		var x AgentRow
-		err := r.Scan(&x.ID, &x.Name, &x.SpaceID, &x.Space, &x.Created, &x.Revoked, &x.Memories, &x.Public)
-		return x, err
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Key, error) {
+		var k Key
+		return k, r.Scan(&k.ID, &k.Name, &k.Owner, &k.Kind, &k.CreatedAt, &k.RevokedAt)
 	})
-}
-
-// RevokeAgentID revokes by id (management UI).
-func RevokeAgentID(ctx context.Context, pool *pgxpool.Pool, id string) error {
-	tag, err := pool.Exec(ctx, `UPDATE agents SET revoked_at = now() WHERE id::text = $1 AND revoked_at IS NULL`, id)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return errors.New("no active agent with that id")
-	}
-	return nil
-}
-
-// Methods for the management UI, which holds an *Auth rather than the pool.
-
-func (a *Auth) CreateAgent(ctx context.Context, space, name string) (*store.Agent, string, error) {
-	return CreateAgent(ctx, a.pool, space, name)
-}
-
-func (a *Auth) ListAgents(ctx context.Context) ([]AgentRow, error) { return ListAgents(ctx, a.pool) }
-
-func (a *Auth) RevokeAgentID(ctx context.Context, id string) error {
-	if err := RevokeAgentID(ctx, a.pool, id); err != nil {
-		return err
-	}
-	a.Evict(id)
-	return nil
 }

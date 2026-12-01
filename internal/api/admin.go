@@ -11,7 +11,6 @@ import (
 	"crypto/subtle"
 	"embed"
 	"encoding/base64"
-	"errors"
 	"io/fs"
 	"net/http"
 	"strconv"
@@ -19,8 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
-
+	"github.com/blagojsk/ginkgo/internal/auth"
 	"github.com/blagojsk/ginkgo/internal/store"
 )
 
@@ -77,16 +75,21 @@ func (s *Server) adminHandler() http.Handler {
 
 	api := http.NewServeMux()
 	api.HandleFunc("GET /admin/api/stats", s.adminStats)
-	api.HandleFunc("GET /admin/api/spaces", s.adminSpaces)
-	api.HandleFunc("POST /admin/api/spaces", s.adminCreateSpace)
-	api.HandleFunc("GET /admin/api/agents", s.adminAgents)
-	api.HandleFunc("POST /admin/api/agents", s.adminCreateAgent)
-	api.HandleFunc("POST /admin/api/agents/{id}/revoke", s.adminRevoke)
+	api.HandleFunc("GET /admin/api/orgs", s.adminOrgs)
+	api.HandleFunc("POST /admin/api/orgs", s.adminCreateOrg)
+	api.HandleFunc("GET /admin/api/orgs/{org}", s.adminOrg)
+	api.HandleFunc("POST /admin/api/orgs/{org}/members", s.adminSetOrgMember)
+	api.HandleFunc("DELETE /admin/api/orgs/{org}/members/{user}", s.adminRemoveOrgMember)
+	api.HandleFunc("POST /admin/api/orgs/{org}/workspaces", s.adminCreateWorkspace)
+	api.HandleFunc("POST /admin/api/workspaces/{org}/{ws}/members", s.adminSetWorkspaceMember)
+	api.HandleFunc("DELETE /admin/api/workspaces/{org}/{ws}/members/{user}", s.adminRemoveWorkspaceMember)
+	api.HandleFunc("GET /admin/api/users", s.adminUsers)
+	api.HandleFunc("POST /admin/api/users", s.adminCreateUser)
+	api.HandleFunc("GET /admin/api/keys", s.adminKeys)
+	api.HandleFunc("POST /admin/api/keys", s.adminCreateKey)
+	api.HandleFunc("POST /admin/api/keys/{id}/revoke", s.adminRevokeKey)
 	api.HandleFunc("GET /admin/api/memories", s.adminMemories)
-	api.HandleFunc("GET /admin/api/memories/{id}", func(w http.ResponseWriter, r *http.Request) {
-		m, err := s.Store.AdminGet(r.Context(), r.PathValue("id"))
-		s.respond(w, http.StatusOK, m, err)
-	})
+	api.HandleFunc("GET /admin/api/memories/{id}", s.adminGet)
 	api.HandleFunc("PATCH /admin/api/memories/{id}", s.adminUpdate)
 	api.HandleFunc("DELETE /admin/api/memories/{id}", s.adminDelete)
 	api.HandleFunc("GET /admin/api/graph", s.adminGraph)
@@ -173,87 +176,142 @@ func (s *Server) adminStats(w http.ResponseWriter, r *http.Request) {
 	if days == 0 {
 		days = 30
 	}
-	st, err := s.Store.Stats(r.Context(), r.URL.Query().Get("space"), days)
+	st, err := s.Store.Stats(r.Context(), r.URL.Query().Get("org"), days)
 	s.respond(w, http.StatusOK, st, err)
 }
 
-func (s *Server) adminSpaces(w http.ResponseWriter, r *http.Request) {
-	sp, err := s.Store.Spaces(r.Context())
-	s.respond(w, http.StatusOK, map[string]any{"spaces": sp}, err)
+func (s *Server) adminOrgs(w http.ResponseWriter, r *http.Request) {
+	orgs, err := s.Store.ListOrgs(r.Context())
+	s.respond(w, http.StatusOK, map[string]any{"orgs": orgs}, err)
 }
 
-func (s *Server) adminCreateSpace(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Name string `json:"name"`
+func (s *Server) adminOrg(w http.ResponseWriter, r *http.Request) {
+	o, err := s.Store.GetOrg(r.Context(), r.PathValue("org"))
+	s.respond(w, http.StatusOK, o, err)
+}
+
+type nameIn struct {
+	Slug   string `json:"slug"`
+	Handle string `json:"handle"`
+	Name   string `json:"name"`
+	User   string `json:"user"`
+	Role   string `json:"role"`
+	Owner  string `json:"owner"`
+}
+
+func (s *Server) adminCreateOrg(w http.ResponseWriter, r *http.Request) {
+	var in nameIn
+	if decode(w, r, &in) {
+		o, err := s.Store.CreateOrg(r.Context(), in.Slug, in.Name)
+		s.respond(w, http.StatusCreated, o, err)
 	}
+}
+
+func (s *Server) adminSetOrgMember(w http.ResponseWriter, r *http.Request) {
+	var in nameIn
+	if decode(w, r, &in) {
+		err := s.Store.SetOrgMember(r.Context(), r.PathValue("org"), strings.TrimPrefix(in.User, "@"), in.Role)
+		s.respond(w, http.StatusOK, map[string]bool{"ok": true}, err)
+	}
+}
+
+func (s *Server) adminRemoveOrgMember(w http.ResponseWriter, r *http.Request) {
+	err := s.Store.RemoveOrgMember(r.Context(), r.PathValue("org"), r.PathValue("user"))
+	s.respond(w, http.StatusOK, map[string]bool{"ok": true}, err)
+}
+
+func (s *Server) adminCreateWorkspace(w http.ResponseWriter, r *http.Request) {
+	var in nameIn
+	if decode(w, r, &in) {
+		ws, err := s.Store.CreateWorkspace(r.Context(), r.PathValue("org")+"/"+in.Slug, in.Name)
+		s.respond(w, http.StatusCreated, ws, err)
+	}
+}
+
+func (s *Server) adminSetWorkspaceMember(w http.ResponseWriter, r *http.Request) {
+	var in nameIn
+	if decode(w, r, &in) {
+		err := s.Store.SetWorkspaceMember(r.Context(), r.PathValue("org")+"/"+r.PathValue("ws"), strings.TrimPrefix(in.User, "@"), in.Role)
+		s.respond(w, http.StatusOK, map[string]bool{"ok": true}, err)
+	}
+}
+
+func (s *Server) adminRemoveWorkspaceMember(w http.ResponseWriter, r *http.Request) {
+	err := s.Store.RemoveWorkspaceMember(r.Context(), r.PathValue("org")+"/"+r.PathValue("ws"), r.PathValue("user"))
+	s.respond(w, http.StatusOK, map[string]bool{"ok": true}, err)
+}
+
+func (s *Server) adminUsers(w http.ResponseWriter, r *http.Request) {
+	us, err := s.Store.ListUsers(r.Context())
+	s.respond(w, http.StatusOK, map[string]any{"users": us}, err)
+}
+
+func (s *Server) adminCreateUser(w http.ResponseWriter, r *http.Request) {
+	var in nameIn
+	if decode(w, r, &in) {
+		u, err := s.Store.CreateUser(r.Context(), in.Handle, in.Name)
+		s.respond(w, http.StatusCreated, u, err)
+	}
+}
+
+func (s *Server) adminKeys(w http.ResponseWriter, r *http.Request) {
+	ks, err := s.Auth.ListKeys(r.Context())
+	s.respond(w, http.StatusOK, map[string]any{"keys": ks}, err)
+}
+
+// adminCreateKey: owner "@handle" makes a user key, "org" an org key,
+// "org/workspace" a workspace-pinned org key.
+func (s *Server) adminCreateKey(w http.ResponseWriter, r *http.Request) {
+	var in nameIn
 	if !decode(w, r, &in) {
 		return
 	}
-	sp, err := s.Store.CreateSpace(r.Context(), in.Name)
-	s.respond(w, http.StatusCreated, sp, err)
+	var (
+		k   *auth.Key
+		key string
+		err error
+	)
+	if h, ok := strings.CutPrefix(strings.TrimSpace(in.Owner), "@"); ok {
+		k, key, err = s.Auth.CreateUserKey(r.Context(), h, in.Name)
+	} else {
+		k, key, err = s.Auth.CreateOrgKey(r.Context(), in.Owner, in.Name)
+	}
+	s.respond(w, http.StatusCreated, map[string]any{"key": k, "secret": key}, err)
 }
 
-func (s *Server) adminAgents(w http.ResponseWriter, r *http.Request) {
-	ag, err := s.Auth.ListAgents(r.Context())
-	s.respond(w, http.StatusOK, map[string]any{"agents": ag}, err)
+func (s *Server) adminRevokeKey(w http.ResponseWriter, r *http.Request) {
+	err := s.Auth.RevokeKey(r.Context(), r.PathValue("id"))
+	s.respond(w, http.StatusOK, map[string]bool{"revoked": true}, err)
 }
 
-func (s *Server) adminCreateAgent(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Space string `json:"space"`
-		Name  string `json:"name"`
-	}
-	if !decode(w, r, &in) {
-		return
-	}
-	in.Space, in.Name = strings.TrimSpace(in.Space), strings.TrimSpace(in.Name)
-	if in.Space == "" || in.Name == "" || len(in.Space) > 128 || len(in.Name) > 128 {
-		writeErr(w, http.StatusBadRequest, "space and name must be 1-128 characters")
-		return
-	}
-	a, key, err := s.Auth.CreateAgent(r.Context(), in.Space, in.Name)
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-		writeErr(w, http.StatusConflict, "an agent with that name already exists in this space")
-		return
-	}
-	s.respond(w, http.StatusCreated, map[string]any{"agent": a, "key": key}, err)
-}
-
-func (s *Server) adminRevoke(w http.ResponseWriter, r *http.Request) {
-	if err := s.Auth.RevokeAgentID(r.Context(), r.PathValue("id")); err != nil {
-		writeErr(w, http.StatusNotFound, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]bool{"revoked": true})
-}
-
-func adminFilter(r *http.Request) store.AdminFilter {
+func operatorFilter(r *http.Request) store.OperatorFilter {
 	q := r.URL.Query()
-	f := store.AdminFilter{
-		SpaceID: q.Get("space"), AgentID: q.Get("agent"), Visibility: q.Get("visibility"),
-		Tag: q.Get("tag"), Text: q.Get("q"), Before: q.Get("before"),
-	}
+	f := store.OperatorFilter{Org: q.Get("org"), Workspace: q.Get("workspace"), Layer: q.Get("layer"),
+		Tag: q.Get("tag"), Text: q.Get("q"), Before: q.Get("before")}
 	f.Limit, _ = strconv.Atoi(q.Get("limit"))
 	return f
 }
 
 func (s *Server) adminMemories(w http.ResponseWriter, r *http.Request) {
-	ms, err := s.Store.AdminList(r.Context(), adminFilter(r))
+	ms, err := s.Store.SharedList(r.Context(), operatorFilter(r))
 	s.respond(w, http.StatusOK, map[string]any{"memories": ms}, err)
+}
+
+func (s *Server) adminGet(w http.ResponseWriter, r *http.Request) {
+	m, err := s.Store.SharedGet(r.Context(), r.PathValue("id"))
+	s.respond(w, http.StatusOK, m, err)
 }
 
 func (s *Server) adminUpdate(w http.ResponseWriter, r *http.Request) {
 	var p store.Patch
-	if !decode(w, r, &p) {
-		return
+	if decode(w, r, &p) {
+		m, err := s.Store.SharedUpdate(r.Context(), r.PathValue("id"), p)
+		s.respond(w, http.StatusOK, m, err)
 	}
-	m, err := s.Store.AdminUpdate(r.Context(), r.PathValue("id"), p)
-	s.respond(w, http.StatusOK, m, err)
 }
 
 func (s *Server) adminDelete(w http.ResponseWriter, r *http.Request) {
-	if err := s.Store.AdminDelete(r.Context(), r.PathValue("id")); err != nil {
+	if err := s.Store.SharedDelete(r.Context(), r.PathValue("id")); err != nil {
 		s.respond(w, 0, nil, err)
 		return
 	}
@@ -265,6 +323,6 @@ func (s *Server) adminGraph(w http.ResponseWriter, r *http.Request) {
 	if n == 0 {
 		n = 300
 	}
-	g, err := s.Store.Graph(r.Context(), adminFilter(r), n)
+	g, err := s.Store.Graph(r.Context(), operatorFilter(r), n)
 	s.respond(w, http.StatusOK, g, err)
 }
