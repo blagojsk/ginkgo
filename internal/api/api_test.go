@@ -213,6 +213,20 @@ func TestIsolation(t *testing.T) {
 		}
 	}
 
+	// A bare workspace name is an error, not a silent personal workspace.
+	if c := e.do(w.bob, "POST", "/v1/search", store.Query{Workspace: "payments"}, nil); c != 400 {
+		t.Errorf("bare workspace name: %d", c)
+	}
+	// Reading an unknown personal workspace finds nothing and creates nothing.
+	if got := e.search(w.bob, store.Query{Workspace: "~/scratch", Layers: []string{"user@workspace"}}); len(got) != 0 {
+		t.Errorf("unknown personal workspace: %v", got)
+	}
+	var me store.MeInfo
+	e.do(w.bob, "GET", "/v1/me", nil, &me)
+	if _, ok := me.Workspaces["~/scratch"]; ok {
+		t.Error("a read created a personal workspace")
+	}
+
 	// Context rules.
 	if c := e.do(w.ana, "POST", "/v1/search", store.Query{Workspace: "acme/web"}, nil); c != 403 {
 		t.Errorf("ana using acme/web as context: %d", c)
@@ -284,6 +298,23 @@ func TestPrecedence(t *testing.T) {
 	if len(res) != 1 || res[0].ID != w.org.ID {
 		t.Errorf("layer filter: %+v", res)
 	}
+	// all=true spans unrelated contexts, so no overrides apply: bob sees both
+	// the org rule and the payments rule.
+	res = e.search(w.bob, store.Query{All: true, Key: "code-style.indent"})
+	if len(res) != 2 {
+		t.Errorf("bob all=true: %+v", res)
+	}
+	// Equal precedence never shadows: two orgs with the same key both show.
+	ctx := context.Background()
+	_, err := e.st.CreateOrg(ctx, "lumen", "")
+	must(t, err)
+	must(t, e.st.SetOrgMember(ctx, "lumen", "ana", "member"))
+	e.remember(e.orgKey("lumen"), store.NewMemory{Layer: "org", Content: "lumen deploys on Mondays", Key: "deploy.window"})
+	e.remember(w.acme, store.NewMemory{Layer: "org", Content: "acme deploys on Tuesdays", Key: "deploy.window"})
+	res = e.search(w.ana, store.Query{Key: "deploy.window"})
+	if got := contents(res); !slices.Equal(got, []string{"acme deploys on Tuesdays", "lumen deploys on Mondays"}) {
+		t.Errorf("equal precedence: %v", got)
+	}
 	// Remembering an existing key in the same layer replaces it in place.
 	again := e.remember(w.ana, store.NewMemory{Layer: "user", Content: "ana now likes 3-wide indent", Key: "code-style.indent"})
 	if again.ID != w.anaUser.ID || again.Content != "ana now likes 3-wide indent" {
@@ -325,8 +356,8 @@ func TestWriteRules(t *testing.T) {
 	}{
 		{"bob edits ana's user memory", w.bob, w.anaUser.ID, 404},
 		{"bob edits payments workspace", w.bob, w.payWS.ID, 200},
-		{"cat (reader) edits payments workspace", w.cat, w.payWS.ID, 404},
-		{"bob edits org (not admin)", w.bob, w.org.ID, 404},
+		{"cat (reader) edits payments workspace", w.cat, w.payWS.ID, 403}, // readable, not writable
+		{"bob edits org (not admin)", w.bob, w.org.ID, 403},
 		{"ana edits org (owner)", w.ana, w.org.ID, 200},
 	} {
 		if got := e.do(c.key, "PATCH", "/v1/memories/"+c.id, store.Patch{Content: &txt}, nil); got != c.want {

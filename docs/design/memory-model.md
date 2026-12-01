@@ -68,8 +68,9 @@ Consequences:
 
 Enforcement: scopes are rows in a `scopes` table; each memory has one
 `scope_id`. Per request the server resolves the principal + context into a
-short array of scope ids (cached with the key, invalidated on membership
-change) and every query filters `scope_id = ANY($readable)`. One indexed
+short array of scope ids (keys cached 60 s, memberships 30 s; changes made
+through the server are applied at once, changes made through the CLI or
+another process take up to that long) and every query filters `scope_id = ANY($readable)`. One indexed
 predicate, one round trip, and no code path that can forget it.
 
 ## 4. Inheritance
@@ -117,12 +118,16 @@ Within workspace `acme/payments`, from lowest to highest:
 
 ## 6. Writing
 
-- `remember` takes an explicit `scope`: `user`, `workspace`,
+- `remember` takes an explicit `layer`: `user`, `workspace`,
   `user@workspace` or `org`. There is no silent default: a wrong guess
   either leaks a personal note to a team or buries a team rule in one
   person's layer.
 - The workspace comes from the request or the header; asking for a
-  workspace scope without one is an error.
+  workspace layer without one is an error. A workspace reference is always
+  `org/name` or `~/name` (personal); a bare name is rejected. A personal
+  workspace is created on first write, never by a read.
+- A memory you can read but not change returns 403; one you can't read
+  returns 404.
 - **Promote** copies a memory up a layer (for example L4 → L3) when the
   caller may write there; it records the original author.
 - Any of a user's keys may edit or delete that user's L2/L4 memories.
@@ -152,18 +157,20 @@ says nobody reads a user's L2/L4, so:
 
 - **B1 (recommended): structure and counts only for personal layers.**
   The operator manages orgs, users, workspaces, members and keys, reads
-  and edits L1/L3 content, and sees only counts for L2/L4. Each user can
-  manage their own memories through the UI with their own sign-in.
+  and edits L1/L3 content, and sees only counts for L2/L4. This limits
+  what the UI *shows*; it is not a guarantee against the operator, who can
+  mint a key for any user and runs the database. Self-service sign-in for
+  users is not built yet.
 - **B2: full read with an audit log.** The operator can open any memory;
   every read of L2/L4 content is logged and visible to that user.
 
-## 9. What changes from the current build
+## 9. What changed from the first build
 
-- `spaces` → organizations; `visibility` → scope kinds; agents → API keys
+- `spaces` → organizations; `visibility` → layers; agents → API keys
   owned by a user or an org.
-- HTTP and MCP gain `workspace`, `scope`, `key`, `include_shadowed`; results
-  gain `layer`, `scope`, `precedence`.
-- The admin UI's private/public charts become per-layer charts, and the
+- HTTP and MCP gained `workspace`, `layer`, `key`, `include_shadowed`;
+  results gained `layer`, `scope`, `precedence`.
+- The admin UI's private/public charts became per-layer charts, and the
   graph colors memories by layer.
 - Tests: an isolation matrix (each principal × each layer × read/write)
   over HTTP and MCP, plus shadowing and precedence-order tests.

@@ -151,20 +151,25 @@ func (s *Store) membership(ctx context.Context, userID string) (*membership, err
 }
 
 // normWorkspace canonicalises a workspace reference: "acme/payments" for an
-// org workspace, "~/notes" for a personal one ("notes" alone means personal).
+// org workspace, "~/notes" for a personal one. A bare name is rejected rather
+// than guessed: silently treating "payments" as personal would hide the team's
+// memories without any error.
 func normWorkspace(ref string) (string, error) {
 	ref = strings.ToLower(strings.TrimSpace(ref))
 	if ref == "" {
 		return "", nil
 	}
-	if !strings.Contains(ref, "/") {
-		ref = "~/" + ref
-	}
-	owner, slug, _ := strings.Cut(ref, "/")
-	if owner == "" || slug == "" || strings.Contains(slug, "/") || len(ref) > 170 {
-		return "", invalid("workspace must look like 'org/workspace' or '~/workspace'")
+	owner, slug, ok := strings.Cut(ref, "/")
+	if !ok || owner == "" || slug == "" || strings.Contains(slug, "/") || len(ref) > 170 {
+		return "", invalid("workspace must look like 'org/workspace', or '~/name' for a personal one")
 	}
 	return ref, nil
+}
+
+func (s *Store) invalidateUser(userID string) {
+	s.cache.mu.Lock()
+	delete(s.cache.m, userID)
+	s.cache.mu.Unlock()
 }
 
 // wsContext is a resolved workspace the caller may use as context.
@@ -175,8 +180,9 @@ type wsContext struct {
 }
 
 // resolveWorkspace checks the caller may use ref as context. A user's
-// personal workspace is created on first use.
-func (s *Store) resolveWorkspace(ctx context.Context, p *Principal, ref string) (*wsContext, error) {
+// personal workspace is created on first write; reading one that doesn't
+// exist yet just finds nothing in it.
+func (s *Store) resolveWorkspace(ctx context.Context, p *Principal, ref string, create bool) (*wsContext, error) {
 	path, err := normWorkspace(ref)
 	if err != nil || path == "" {
 		return nil, err
@@ -197,6 +203,9 @@ func (s *Store) resolveWorkspace(ctx context.Context, p *Principal, ref string) 
 	if !strings.HasPrefix(path, "~/") {
 		return nil, forbidden("not a member of workspace " + path)
 	}
+	if !create {
+		return &wsContext{path: path, personal: true, role: "writer"}, nil
+	}
 	slug := strings.TrimPrefix(path, "~/")
 	var id string
 	err = s.pool.QueryRow(ctx, `
@@ -211,7 +220,7 @@ func (s *Store) resolveWorkspace(ctx context.Context, p *Principal, ref string) 
 		}
 		return nil, err
 	}
-	s.InvalidateAccess()
+	s.invalidateUser(p.UserID)
 	return &wsContext{id: id, path: path, personal: true, role: "writer"}, nil
 }
 
@@ -276,7 +285,7 @@ func (s *Store) readable(ctx context.Context, p *Principal, w *wsContext) (scope
 		for id := range mb.orgs {
 			ss.orgs = append(ss.orgs, id)
 		}
-		if w != nil {
+		if w != nil && w.id != "" {
 			ss.uws = []string{w.id}
 		}
 	default:

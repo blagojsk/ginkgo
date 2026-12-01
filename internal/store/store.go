@@ -175,7 +175,7 @@ func (s *Store) Create(ctx context.Context, p *Principal, in NewMemory) (*Memory
 	if err != nil {
 		return nil, err
 	}
-	w, err := s.resolveWorkspace(ctx, p, in.Workspace)
+	w, err := s.resolveWorkspace(ctx, p, in.Workspace, true)
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +188,8 @@ func (s *Store) Create(ctx context.Context, p *Principal, in NewMemory) (*Memory
 		author = p.UserID
 	}
 	var id string
-	err = s.pool.QueryRow(ctx, `
+	for attempt := 0; ; attempt++ {
+		err = s.pool.QueryRow(ctx, `
 		WITH ins AS (
 			INSERT INTO scopes (kind, org_id, workspace_id, user_id) VALUES ($1, $2::uuid, $3::uuid, $4::uuid)
 			ON CONFLICT DO NOTHING RETURNING id),
@@ -204,7 +205,14 @@ func (s *Store) Create(ctx context.Context, p *Principal, in NewMemory) (*Memory
 			content = EXCLUDED.content, tags = EXCLUDED.tags, metadata = EXCLUDED.metadata,
 			author_user_id = EXCLUDED.author_user_id, author_key_id = EXCLUDED.author_key_id, updated_at = now()
 		RETURNING id::text`,
-		t.kind, t.orgID, t.wsID, t.userID, author, p.KeyID, key, in.Content, tags, []byte(in.Metadata)).Scan(&id)
+			t.kind, t.orgID, t.wsID, t.userID, author, p.KeyID, key, in.Content, tags, []byte(in.Metadata)).Scan(&id)
+		// Two first writes racing to create a scope: the loser's snapshot
+		// sees neither its insert nor the winner's row. Once more fixes it.
+		if errors.Is(err, pgx.ErrNoRows) && attempt == 0 {
+			continue
+		}
+		break
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -237,7 +245,19 @@ func (s *Store) Update(ctx context.Context, p *Principal, id string, patch Patch
 	if err != nil {
 		return nil, err
 	}
-	return s.update(ctx, id, patch, &ss)
+	m, err := s.update(ctx, id, patch, &ss)
+	return m, s.notWritable(ctx, p, id, err)
+}
+
+// notWritable turns "not found among writable" into 403 when the caller can
+// at least read the memory, so agents get a useful error.
+func (s *Store) notWritable(ctx context.Context, p *Principal, id string, err error) error {
+	if errors.Is(err, ErrNotFound) {
+		if _, gerr := s.Get(ctx, p, id); gerr == nil {
+			return forbidden("you can read this memory but not change it")
+		}
+	}
+	return err
 }
 
 func (s *Store) update(ctx context.Context, id string, patch Patch, ss *scopeSet) (*Memory, error) {
@@ -320,7 +340,7 @@ func (s *Store) Delete(ctx context.Context, p *Principal, id string) error {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
-		return ErrNotFound
+		return s.notWritable(ctx, p, id, ErrNotFound)
 	}
 	return nil
 }
@@ -383,8 +403,10 @@ func (s *Store) Search(ctx context.Context, p *Principal, q Query) ([]*Memory, e
 			ms, err = s.ranked(ctx, scopeWhere, memWhere, args, `$T <% m.content`, `word_similarity($T, m.content)`, q.Text, lim)
 		}
 	}
-	if err != nil || len(q.Layers) > 0 {
-		return ms, err // an explicit layer filter shows that layer as stored
+	if err != nil || len(q.Layers) > 0 || q.All {
+		// An explicit layer filter shows that layer as stored; all=true spans
+		// unrelated workspaces, whose override chains must not mix.
+		return ms, err
 	}
 	return s.applyOverrides(ctx, ss, ms, q.IncludeShadowed)
 }
@@ -397,7 +419,7 @@ func (s *Store) querySet(ctx context.Context, p *Principal, q Query) (scopeSet, 
 		ss, err = s.reachable(ctx, p, false)
 	} else {
 		var w *wsContext
-		if w, err = s.resolveWorkspace(ctx, p, q.Workspace); err == nil {
+		if w, err = s.resolveWorkspace(ctx, p, q.Workspace, false); err == nil {
 			ss, err = s.readable(ctx, p, w)
 		}
 	}
@@ -478,21 +500,40 @@ func (s *Store) applyOverrides(ctx context.Context, ss scopeSet, ms []*Memory, i
 			push(m)
 			continue
 		}
-		chain := byKey[*m.Key]
-		if len(chain) == 0 {
-			push(m)
+		// A memory is overridden only by a strictly higher layer; memories
+		// at the same precedence (two orgs, say) don't shadow each other.
+		chain := byKey[*m.Key] // sorted by precedence, highest first
+		if len(chain) == 0 || chain[0].Precedence <= m.Precedence {
+			c := *m
+			for _, other := range chain {
+				if other.Precedence < m.Precedence {
+					c.Shadows++
+				}
+			}
+			push(&c)
 			continue
 		}
-		winner := chain[0]
-		w := *winner
-		w.Score = m.Score
-		w.Shadows = len(chain) - 1
-		push(&w)
+		top := chain[0].Precedence
+		for _, winner := range chain {
+			if winner.Precedence != top {
+				break
+			}
+			w := *winner
+			w.Score = m.Score
+			for _, other := range chain {
+				if other.Precedence < top {
+					w.Shadows++
+				}
+			}
+			push(&w)
+		}
 		if includeShadowed {
-			for _, lower := range chain[1:] {
-				l := *lower
-				l.OverriddenBy = winner.ID
-				push(&l)
+			for _, lower := range chain {
+				if lower.Precedence < top {
+					l := *lower
+					l.OverriddenBy = chain[0].ID
+					push(&l)
+				}
 			}
 		}
 	}

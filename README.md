@@ -23,8 +23,8 @@ precedence:
 | `workspace` | members of that workspace | workspace writers, keys pinned to it |
 | `user@workspace` | that user only | that user |
 
-- **Isolation: lookups go up, never down.** Nobody reads another user's
-  personal layers, org owners and the server operator included. An org key
+- **Isolation: lookups go up, never down.** No user or org key reads
+  another user's personal layers, org owners included. An org key
   sees only the org layer; a workspace key sees its workspace and the org.
 - **Inheritance.** A recall from a workspace searches every layer visible
   from there (org + user + that workspace + your notes in it). Without a
@@ -45,7 +45,8 @@ claude mcp add --transport http ginkgo https://memory.example.com/mcp \
   --header "X-Ginkgo-Workspace: acme/payments"
 ```
 
-`X-Ginkgo-Workspace` sets the workspace context for every call (any call can
+Workspaces are always written `org/name` or `~/name` (personal; created on
+first write). `X-Ginkgo-Workspace` sets the workspace context for every call (any call can
 override it with `workspace`). MCP tools: `remember`, `recall`, `get_memory`,
 `update_memory`, `promote_memory`, `forget`. `remember` always takes an
 explicit `layer`; there is no default.
@@ -65,8 +66,12 @@ All `/v1` routes take `Authorization: Bearer gk_...` and honour
 | `GET` | `/v1/me` | the caller, its orgs and workspaces |
 | `GET` | `/healthz` | no auth |
 
-Memories you can't reach return 404, never 403; using a workspace you don't
-belong to as context returns 403.
+Memories you can't read return 404. Changing one you can read but not write
+returns 403, and so does using a workspace you don't belong to as context.
+
+Keys are cached for 60 s and memberships for 30 s. Changes made through the
+server (UI or API) apply at once; changes made with the CLI or another
+process can take that long to reach a running server.
 
 ## Speed
 
@@ -77,9 +82,9 @@ memory; keep-alive end to end. Measured locally against Postgres 18 with
 | operation | p50 | p99 |
 |---|---|---|
 | get | 0.6 ms | 0.8 ms |
-| create | 1.7 ms | 3.6 ms |
-| list (workspace context) | 1.6 ms | 2.4 ms |
-| search (every row matches) | 3.9 ms | 5.3 ms |
+| create | 1.6 ms | 2.8 ms |
+| list (workspace context) | 1.6 ms | 1.9 ms |
+| search (every row matches) | 3.9 ms | 4.7 ms |
 
 Search is lexical (English full-text with a trigram fallback for typos), not
 semantic. pgvector is provisioned for when an embedding source is chosen.
@@ -88,8 +93,9 @@ semantic. pgvector is provisioned for when an embedding source is chosen.
 
 Set `GINKGO_ADMIN_TOKEN` (32+ characters) to enable `/admin`: an overview per
 layer, shared-memory browser and editor, a tag graph, organizations, members,
-workspaces, users and API keys. The operator sees **counts only** for
-personal layers. The token is exchanged for an HttpOnly session; the UI is
+workspaces, users and API keys. The UI shows **counts only** for personal
+layers; it never displays their content. That is a display rule, not a wall:
+the operator runs the database and can mint keys, so they must be trusted. The token is exchanged for an HttpOnly session; the UI is
 served with a strict CSP and rejects cross-site writes.
 
 ## CLI
