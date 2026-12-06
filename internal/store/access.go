@@ -329,9 +329,8 @@ func (s *Store) reachable(ctx context.Context, p *Principal, forWrite bool) (sco
 
 // target is a concrete scope to write a new memory into.
 type target struct {
-	kind                  string
-	orgID, wsID, userID   any // nil or uuid string
-	layer, path, orgCheck string
+	kind                string
+	orgID, wsID, userID any // nil or uuid string
 }
 
 // writeTarget resolves the scope a new memory goes to and checks the caller
