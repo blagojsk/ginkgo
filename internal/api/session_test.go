@@ -11,16 +11,20 @@ func TestSessionsExpire(t *testing.T) {
 	s := newSessions()
 	now := time.Now()
 	s.now = func() time.Time { return now }
-	old := s.create()
-	if !s.valid(old) {
-		t.Fatal("a new session is not valid")
+	key := [32]byte{7}
+	old := s.create(key)
+	if got, ok := s.get(old); !ok || got != key {
+		t.Fatal("a new session is not valid, or lost its key")
 	}
 	now = now.Add(sessionTTL + time.Second)
-	if s.valid(old) {
+	if _, ok := s.get(old); ok {
 		t.Error("an expired session is still valid")
 	}
-	fresh := s.create()
-	if _, kept := s.m[old]; kept || !s.valid(fresh) {
+	fresh := s.create([32]byte{})
+	if _, kept := s.m[old]; kept {
 		t.Errorf("after signing in again: %v", s.m)
+	}
+	if _, ok := s.get(fresh); !ok {
+		t.Error("a fresh session is not valid")
 	}
 }

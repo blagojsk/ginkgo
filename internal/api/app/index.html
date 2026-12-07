@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ginkgo · my memories</title>
+  <link rel="icon" href="leaf.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="app.css">
+  <script src="lib.js" defer></script>
+  <script src="me.js" defer></script>
+</head>
+<body>
+  <!-- Sign in -->
+  <main id="login" class="login" hidden>
+    <form id="login-form" class="login-card" autocomplete="off">
+      <div class="brand brand-lg"><img src="leaf.svg" alt="" width="36" height="36"><span>ginkgo</span></div>
+      <p class="muted">Your memories, in every layer you can read</p>
+      <label for="key">Your API key</label>
+      <input id="key" name="key" type="password" required autofocus spellcheck="false" placeholder="gk_…">
+      <p class="muted small">Swapped for a session cookie this page cannot read; the key is not kept in the browser.</p>
+      <p id="login-error" class="error" role="alert"></p>
+      <button class="btn btn-primary" type="submit">Sign in</button>
+    </form>
+  </main>
+
+  <!-- App -->
+  <div id="app" class="app" hidden>
+    <aside class="sidebar">
+      <div class="brand"><img src="leaf.svg" alt="" width="26" height="26"><span>ginkgo</span></div>
+      <nav>
+        <a href="#/overview" data-view="overview">Overview</a>
+        <a href="#/memories" data-view="memories">Memories</a>
+        <a href="#/graph" data-view="graph">Graph</a>
+      </nav>
+      <div class="sidebar-foot">
+        <span id="who" class="muted small"></span>
+        <button id="logout" class="btn btn-ghost btn-sm" type="button">Sign out</button>
+      </div>
+    </aside>
+
+    <main class="content">
+      <header class="topbar">
+        <h1 id="view-title">Overview</h1>
+      </header>
+      <section id="view" class="view" aria-live="polite"></section>
+    </main>
+  </div>
+
+  <!-- Memory drawer -->
+  <div id="drawer-scrim" class="scrim" hidden></div>
+  <aside id="drawer" class="drawer" hidden aria-label="Memory"></aside>
+
+  <div id="toast" class="toast" hidden role="status"></div>
+  <div id="tooltip" class="tooltip" hidden></div>
+</body>
+</html>

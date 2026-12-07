@@ -55,14 +55,20 @@ func New(pool *pgxpool.Pool) *Auth {
 	return &Auth{pool: pool, now: time.Now, cache: map[[32]byte]cached{}, maxCached: maxCached}
 }
 
-func hash(key string) [32]byte { return sha256.Sum256([]byte(key)) }
+// Hash is the SHA-256 a key is stored and looked up by.
+func Hash(key string) [32]byte { return sha256.Sum256([]byte(key)) }
 
 // Verify resolves a key to its principal.
 func (a *Auth) Verify(ctx context.Context, key string) (*store.Principal, error) {
 	if !strings.HasPrefix(key, keyPrefix) || len(key) != keyLen {
 		return nil, errUnauthorized
 	}
-	h := hash(key)
+	return a.VerifyHash(ctx, Hash(key))
+}
+
+// VerifyHash resolves a key, given by its Hash, to its principal. A browser
+// session keeps only the hash, so a revoked key ends it at once.
+func (a *Auth) VerifyHash(ctx context.Context, h [32]byte) (*store.Principal, error) {
 	hit, gen := a.lookup(h)
 	if hit != nil {
 		return hit, nil
@@ -155,7 +161,7 @@ func newKey() (string, [32]byte) {
 	var raw [32]byte
 	rand.Read(raw[:]) // never fails: crypto/rand crashes the program instead
 	key := keyPrefix + base64.RawURLEncoding.EncodeToString(raw[:])
-	return key, hash(key)
+	return key, Hash(key)
 }
 
 type Key struct {

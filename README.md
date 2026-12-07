@@ -164,6 +164,18 @@ fallback for typos. Words in the key weigh most, then tags, then content. Names 
 `code-style.indent` are matched by their parts.
 `deploy/provision.sh` enables pgvector if it is installed, for when an embedding source is chosen.
 
+## Your own memories
+
+Open the server's address (for example <http://127.0.0.1:8090>; `/` leads to
+`/app`) and paste one of your API keys to browse every memory you can read,
+your personal layers included: a list with search and filters by workspace,
+layer and tag, a detail drawer, an overview (counts per layer and scope,
+memories per day, top tags) and a tag graph. It is read-only, needs no admin
+token, and only takes user keys. The key is swapped for an HttpOnly session
+cookie that holds its hash, never kept in the browser, and revoking the key
+ends the session. The page reads through the same `/v1` handlers agents use,
+under the same strict CSP and cross-site refusal as `/admin`.
+
 ## Operator UI
 
 Set `GINKGO_ADMIN_TOKEN` (32+ characters) to enable `/admin`: an overview per
