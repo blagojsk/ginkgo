@@ -303,6 +303,35 @@ func TestOperator(t *testing.T) {
 	}
 	_, err = w.st.Graph(ctx, store.OperatorFilter{Layer: "user"}, 10)
 	refused(t, "graph layer", err, apperr.Invalid, apperr.Details{"field": "layer", "reason": "not_allowed"})
+
+	// Personal layers reach the operator as counts only: not even their tags.
+	w.create(t, w.ana, store.NewMemory{Layer: "user", Content: "x", Tags: []string{"private-user"}})
+	w.create(t, w.ana, store.NewMemory{Layer: "user@workspace", Workspace: ws, Content: "x",
+		Tags: []string{"private-ws"}})
+	private := func(tags []store.TagCount) bool {
+		seen := map[string]bool{}
+		for _, tc := range tags {
+			seen[tc.Tag] = true
+		}
+		return !seen["graph"] || seen["private-user"] || seen["private-ws"]
+	}
+	for _, org := range []string{"", "acme"} {
+		st, err := w.st.Stats(ctx, org, 0)
+		testdb.Must(t, err)
+		if private(st.TopTags) {
+			t.Errorf("stats for %q: top tags %v", org, st.TopTags)
+		}
+		g, err := w.st.Graph(ctx, store.OperatorFilter{Org: org}, 100)
+		testdb.Must(t, err)
+		if private(g.Tags) {
+			t.Errorf("graph for %q: tags %v", org, g.Tags)
+		}
+		for _, m := range g.Memories {
+			if m.Layer != "org" && m.Layer != "workspace" {
+				t.Errorf("graph for %q: %+v", org, m)
+			}
+		}
+	}
 }
 
 func TestDirectory(t *testing.T) {
