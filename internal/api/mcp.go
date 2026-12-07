@@ -20,8 +20,8 @@ const instructions = `ginkgo is your long-term memory, organised in layers (lowe
   user@workspace your personal notes for one workspace
 recall searches every layer visible from the current workspace. When memories conflict, trust the one with the ` +
 	`higher "precedence"; a memory with a "key" already overrides lower layers with the same key.
-Call recall before work that may relate to something seen before. Search is lexical (words and near-spellings), ` +
-	`not semantic: query with words the memory itself likely contains, and try another wording if nothing comes back.
+Call recall before work that may relate to something seen before. Search is lexical (words and near-spellings in ` +
+	`content, key and tags), not semantic: query with words the memory itself likely contains, and try another wording if nothing comes back.
 Call remember for durable facts, decisions, preferences and lessons: one self-contained fact per memory, a few tags, ` +
 	`and always choose the layer deliberately: personal preferences → user, project knowledge for the team → ` +
 	`workspace, your own project notes → user@workspace. Use a key (e.g. "code-style.indent") for settings that a ` +

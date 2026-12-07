@@ -256,6 +256,31 @@ func TestSearchRanksCoverageOverRepetition(t *testing.T) {
 	}
 }
 
+func TestSearchMatchesKeysTagsAndNames(t *testing.T) {
+	w := newWorld(t)
+	plain := w.create(t, w.ana, store.NewMemory{Layer: "user", Content: "ginkgod serves http"})
+	dotted := w.create(t, w.ana, store.NewMemory{Layer: "user", Content: "settings live in ginkgod.env"})
+	keyed := w.create(t, w.ana, store.NewMemory{Layer: "user", Key: "deploy.upgrade", Content: "swap the binary"})
+	tagged := w.create(t, w.ana, store.NewMemory{Layer: "user", Content: "keep the previous binary",
+		Tags: []string{"rollback"}})
+	for _, c := range []struct {
+		text string
+		want []string
+	}{
+		{"ginkgod", []string{dotted.ID, plain.ID}},
+		{"upgrade", []string{keyed.ID}},
+		{"rollback", []string{tagged.ID}},
+		// A word in the key outweighs one in another memory's content.
+		{"previous upgrade", []string{keyed.ID, tagged.ID}},
+	} {
+		ms, err := w.st.Search(ctx, w.ana, store.Query{Text: c.text})
+		testdb.Must(t, err)
+		if got := ids(ms); !slices.Equal(got, c.want) {
+			t.Errorf("%q: %v, want %v", c.text, got, c.want)
+		}
+	}
+}
+
 func TestOperator(t *testing.T) {
 	w := newWorld(t)
 	ws := "acme/payments"

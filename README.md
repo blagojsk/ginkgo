@@ -159,8 +159,10 @@ memory; keep-alive end to end. Measured locally against Postgres 18 with
 | list (workspace context) | 2.0 ms | 2.6 ms |
 | search (every row matches) | 4.2 ms | 5.2 ms |
 
-Search is lexical (English full-text with a trigram fallback for typos), not
-semantic. `deploy/provision.sh` enables pgvector if it is installed, for when an embedding source is chosen.
+Search is lexical, not semantic: English full text over each memory's content, key and tags, with a trigram
+fallback for typos. Words in the key weigh most, then tags, then content. Names such as `run.sh` or
+`code-style.indent` are matched by their parts.
+`deploy/provision.sh` enables pgvector if it is installed, for when an embedding source is chosen.
 
 ## Operator UI
 
