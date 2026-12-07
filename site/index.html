@@ -6,19 +6,34 @@
   <title>ginkgo · long-term memory for AI agents</title>
   <meta name="description"
     content="A Go and PostgreSQL memory server for AI agents, with layered memory for people and organizations.">
+  <link rel="canonical" href="https://blagojsk.github.io/ginkgo/">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f9f9f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0d0d0d" media="(prefers-color-scheme: dark)">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://blagojsk.github.io/ginkgo/">
+  <meta property="og:title" content="ginkgo · long-term memory for AI agents">
+  <meta property="og:description"
+    content="A Go and PostgreSQL memory server for AI agents, with layered memory for people and organizations.">
+  <meta property="og:image" content="https://blagojsk.github.io/ginkgo/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="favicon.ico" sizes="32x32">
   <link rel="icon" href="leaf.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="top">
     <a class="brand" href="./"><img src="leaf.svg" alt="" width="26" height="26"><span>ginkgo</span></a>
-    <nav>
+    <nav aria-label="Primary">
       <a href="#layers">How it works</a>
       <a href="#connect">Connect</a>
       <a href="https://github.com/blagojsk/ginkgo#readme">Docs</a>
       <a href="https://github.com/blagojsk/ginkgo">GitHub</a>
       <a class="btn btn-coffee" href="https://buymeacoffee.com/blagojsk">
-        <svg class="cup" viewBox="0 0 16 16" aria-hidden="true">
+        <svg class="cup" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
           <path d="M3 5h8v4.5A3.5 3.5 0 0 1 7.5 13h-1A3.5 3.5 0 0 1 3 9.5V5Zm8 1h1.2a1.8
             1.8 0 0 1 0 3.6H11"/>
         </svg>Buy me a coffee</a>
@@ -28,15 +43,15 @@
   <main>
     <section class="hero">
       <h1>Long-term memory for AI agents.</h1>
-      <p class="lede">One Go binary on PostgreSQL. Your agents remember, recall and forget over MCP in about a
-        millisecond, with memory layered for you, your team and your organization.</p>
+      <p class="lede">One Go binary on PostgreSQL. Your agents remember, recall and forget over MCP or HTTP in a few
+        milliseconds, with memory layered for you, your team and your organization.</p>
       <div class="actions">
         <a class="btn btn-primary" href="#connect">Connect an agent</a>
         <a class="btn" href="https://github.com/blagojsk/ginkgo#readme">Read the docs</a>
       </div>
       <ul class="facts">
         <li><strong>MCP + HTTP</strong><span>Six tools, one JSON API</span></li>
-        <li><strong>~1 ms</strong><span>Typical read and write</span></li>
+        <li><strong>&lt; 4 ms</strong><span>p50 for every call, measured locally</span></li>
         <li><strong>4 layers</strong><span>Isolation, inheritance, precedence</span></li>
         <li><strong>MIT</strong><span>Self-hosted, one binary</span></li>
       </ul>
@@ -72,7 +87,8 @@
         <div class="rules">
           <div class="rule">
             <h3>Isolation</h3>
-            <p>Nobody reads another user's personal layers, org owners included.</p>
+            <p>No user or org key reads another user's personal layers, org owners included. The operator who runs
+              the server must be trusted.</p>
           </div>
           <div class="rule">
             <h3>Inheritance</h3>
@@ -89,17 +105,22 @@
 
     <section id="connect">
       <h2>Connect an agent</h2>
-      <p class="section-lede">Run the server, issue a key, then add it to Claude Code once per project.</p>
+      <p class="section-lede"><a class="more" href="https://github.com/blagojsk/ginkgo#run-locally">Run the
+        server</a> and issue a key. Then install the Claude Code plugin: it asks for your server's MCP URL and the
+        key, and adds skills that teach the agent when to recall, remember and share.</p>
       <div class="code">
-        <button class="copy" type="button" data-copy="mcp-cmd">Copy</button>
-        <pre id="mcp-cmd"><code>claude mcp add --transport http ginkgo https://memory.example.com/mcp \
-  --header "Authorization: Bearer gk_..." \
-  --header "X-Ginkgo-Workspace: acme/payments"</code></pre>
+        <button class="copy" type="button" data-copy="plugin-cmd" hidden>Copy</button>
+        <span class="sr" role="status"></span>
+        <pre id="plugin-cmd" tabindex="0"
+          aria-label="Install command"><code>/plugin install ginkgo --marketplace blagojsk/ginkgo</code></pre>
       </div>
+      <p class="note">Codex, Cursor, Gemini CLI and other MCP clients connect to the same endpoint with a bearer key;
+        the skills follow the open Agent Skills format.
+        <a class="more" href="https://github.com/blagojsk/ginkgo/blob/main/docs/agents.md">Setup per agent</a>.</p>
       <p class="tools-line">Tools: <code>remember</code> <code>recall</code> <code>get_memory</code>
         <code>update_memory</code> <code>promote_memory</code> <code>forget</code></p>
-      <p><a class="more" href="https://github.com/blagojsk/ginkgo#readme">Setup, HTTP API, admin UI and deploy guide
-        on GitHub &rarr;</a></p>
+      <p><a class="more" href="https://github.com/blagojsk/ginkgo#readme">Setup, HTTP API, admin UI and deploy
+        guide on GitHub &rarr;</a></p>
     </section>
 
     <section id="support" class="support">
@@ -109,7 +130,7 @@
       </div>
       <div class="support-actions">
         <a class="btn btn-coffee btn-lg" href="https://buymeacoffee.com/blagojsk">
-          <svg class="cup" viewBox="0 0 16 16" aria-hidden="true">
+          <svg class="cup" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
             <path d="M3 5h8v4.5A3.5 3.5 0 0 1 7.5 13h-1A3.5 3.5 0 0 1 3 9.5V5Zm8 1h1.2a1.8
               1.8 0 0 1 0 3.6H11"/>
           </svg>Buy me a coffee</a>
@@ -121,7 +142,7 @@
 
   <footer>
     <span>ginkgo is MIT licensed.</span>
-    <nav>
+    <nav aria-label="Footer">
       <a href="https://github.com/blagojsk/ginkgo#readme">Docs</a>
       <a href="https://github.com/blagojsk/ginkgo">GitHub</a>
       <a href="https://buymeacoffee.com/blagojsk">Buy me a coffee</a>

@@ -1,12 +1,22 @@
 document.querySelectorAll(".copy").forEach((btn) => {
+  const status = btn.parentElement.querySelector("[role=status]");
+  let timer;
+  btn.hidden = false;
   btn.addEventListener("click", async () => {
-    const text = document.getElementById(btn.dataset.copy).textContent;
+    const pre = document.getElementById(btn.dataset.copy);
+    let msg = "Copied";
     try {
-      await navigator.clipboard.writeText(text);
-      btn.textContent = "Copied";
+      await navigator.clipboard.writeText(pre.textContent);
     } catch {
-      btn.textContent = "Select and copy";
+      getSelection().selectAllChildren(pre);
+      msg = "Selected, press copy";
     }
-    setTimeout(() => { btn.textContent = "Copy"; }, 1600);
+    btn.textContent = msg;
+    if (status) status.textContent = msg;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      btn.textContent = "Copy";
+      if (status) status.textContent = "";
+    }, 1600);
   });
 });
