@@ -11,6 +11,8 @@ permissions: {}
 jobs:
   release:
     runs-on: ubuntu-latest
+    # Only v* tags may deploy to this environment (set in the repository settings).
+    environment: release
     permissions:
       contents: write # create the release and upload its assets
     env:
