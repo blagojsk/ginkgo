@@ -50,9 +50,8 @@ mkdir -p logs && make check > logs/check.log 2>&1
 ```
 
 `make check` is `quick` (gofmt, vet, staticcheck, line lengths) then `heavy` (build, govulncheck, and `make cover`:
-`go test -race` against a throwaway tmpfs Postgres removed with its volume, failing below 100.0% statement
-coverage). `make quick` alone while working; `make test` and `make bench` reuse a long-lived local Postgres on port
-55432.
+`go test -race` against a throwaway tmpfs Postgres removed with its volume, failing if any statement was never run).
+`make quick` alone while working; `make test` and `make bench` reuse a long-lived local Postgres on port 55432.
 
 ## Not yet done (2026-12-07)
 

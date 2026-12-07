@@ -54,12 +54,13 @@ endef
 test-race:
 	$(call gate,go test -race -count=1 -p 1 ./...)
 
-# test-race, measuring what every test covers in every package; anything below 100.0% fails.
+# test-race, measuring what every test covers in every package. Any block that no test ran fails it: the profile
+# lists a block once per test binary, so a block counts as run if any copy of it was.
 cover:
 	mkdir -p logs
 	$(call gate,go test -race -count=1 -p 1 -coverpkg=./... -coverprofile=logs/cover.out ./...)
-	@total="$$(go tool cover -func=logs/cover.out | awk '/^total:/ {print $$3}')"; echo "coverage: $$total"; \
-	if [ "$$total" != "100.0%" ]; then go tool cover -func=logs/cover.out | awk '$$3 != "100.0%"'; exit 1; fi
+	go tool cover -func=logs/cover.out | awk '/^total:/ {print "coverage: " $$3}'
+	@scripts/check-cover.sh logs/cover.out
 
 build-bin:
 	go build -o bin/ginkgod ./cmd/ginkgod
