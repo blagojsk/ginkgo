@@ -120,10 +120,9 @@ func (s *Server) addTools(srv *mcp.Server) {
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "remember", Description: "Store a memory in a chosen layer."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in rememberIn) (*mcp.CallToolResult, any, error) {
-			m, err := s.Store.Create(ctx, caller(req), store.NewMemory{
+			return s.toolResult(s.Store.Create(ctx, caller(req), store.NewMemory{
 				Content: in.Content, Layer: in.Layer, Workspace: workspace(req, in.Workspace), Org: in.Org,
-				Key: in.Key, Tags: in.Tags, Metadata: rawJSON(in.Metadata)})
-			return nil, m, s.toolErr(err)
+				Key: in.Key, Tags: in.Tags, Metadata: rawJSON(in.Metadata)}))
 		})
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "recall", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
@@ -132,14 +131,13 @@ func (s *Server) addTools(srv *mcp.Server) {
 			ms, err := s.Store.Search(ctx, caller(req), store.Query{
 				Text: in.Query, Workspace: workspace(req, in.Workspace), Layers: in.Layers, Tags: in.Tags,
 				Key: in.Key, IncludeShadowed: in.IncludeShadowed, Limit: in.Limit})
-			return nil, map[string]any{"memories": ms}, s.toolErr(err)
+			return s.toolResult(map[string]any{"memories": ms}, err)
 		})
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "get_memory", Description: "Fetch one memory by id.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
 		func(ctx context.Context, req *mcp.CallToolRequest, in idIn) (*mcp.CallToolResult, any, error) {
-			m, err := s.Store.Get(ctx, caller(req), in.ID)
-			return nil, m, s.toolErr(err)
+			return s.toolResult(s.Store.Get(ctx, caller(req), in.ID))
 		})
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "update_memory", Annotations: &mcp.ToolAnnotations{IdempotentHint: true},
@@ -150,29 +148,32 @@ func (s *Server) addTools(srv *mcp.Server) {
 				meta := rawJSON(in.Metadata)
 				p.Metadata = &meta
 			}
-			m, err := s.Store.Update(ctx, caller(req), in.ID, p)
-			return nil, m, s.toolErr(err)
+			return s.toolResult(s.Store.Update(ctx, caller(req), in.ID, p))
 		})
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "promote_memory",
 		Description: "Copy a memory into another layer, e.g. your workspace note into the shared workspace layer."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in promoteIn) (*mcp.CallToolResult, any, error) {
-			m, err := s.Store.Promote(ctx, caller(req), in.ID, in.Layer, workspace(req, in.Workspace), in.Org)
-			return nil, m, s.toolErr(err)
+			return s.toolResult(s.Store.Promote(ctx, caller(req), in.ID, in.Layer, workspace(req, in.Workspace), in.Org))
 		})
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "forget", Description: "Delete a memory you may write.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructive, IdempotentHint: true}},
 		func(ctx context.Context, req *mcp.CallToolRequest, in idIn) (*mcp.CallToolResult, any, error) {
 			err := s.Store.Delete(ctx, caller(req), in.ID)
-			return nil, map[string]any{"deleted": err == nil, "id": in.ID}, s.toolErr(err)
+			return s.toolResult(map[string]any{"deleted": true, "id": in.ID}, err)
 		})
 }
 
-// toolErr passes caller mistakes through as tool errors and hides internals.
-func (s *Server) toolErr(err error) error {
+// toolResult returns out, or a tool error whose text is the same JSON error
+// body the HTTP API sends; internal errors are logged and hidden.
+func (s *Server) toolResult(out any, err error) (*mcp.CallToolResult, any, error) {
 	if err == nil {
-		return nil
+		return nil, out, nil
 	}
-	return s.reportable(err)
+	e := s.reportable(err)
+	body, _ := json.Marshal(errorBody{e}) // plain strings and JSON-decoded details always encode
+	res := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(body)}}}
+	res.SetError(e)
+	return res, nil, nil
 }

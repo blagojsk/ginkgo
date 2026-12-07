@@ -86,6 +86,21 @@ const tip = {
 
 // -------------------------------------------------------------------- api --
 class Unauthorized extends Error {}
+// Error bodies are {"error": {"code", "message", "details"}}. The code is the
+// contract; the UI words the common ones itself and falls back to the
+// server's hint, which names the field for "invalid" and "forbidden".
+function errorText(status, e) {
+  if (!e || typeof e !== "object" || !e.code) return `HTTP ${status}`;
+  const d = e.details || {};
+  switch (e.code) {
+    case "conflict": return `That ${d.resource || "name"} already exists`;
+    case "not_found": return `No such ${d.resource || "item"}`;
+    case "unauthorized": return "Wrong admin token, or the session has ended";
+    case "too_large": return "That is too large to save";
+    case "internal": return "The server failed; its log has the details";
+  }
+  return e.message || e.code;
+}
 async function api(method, path, body) {
   const res = await fetch(path, {
     method,
@@ -96,7 +111,7 @@ async function api(method, path, body) {
   if (res.status === 401 && !path.endsWith("/login")) { showLogin(); throw new Unauthorized(); }
   if (res.status === 204) return null;
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok) throw new Error(errorText(res.status, data.error));
   return data;
 }
 const qs = (o) => {

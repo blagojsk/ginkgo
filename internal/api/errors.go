@@ -29,9 +29,16 @@ func (s *Server) reportable(err error) *apperr.Error {
 	return e
 }
 
+// errorBody is the error contract shared by HTTP and MCP:
+// {"error": {"code": "not_found", "message": "...", "details": {...}}}.
+// Clients switch on code and details; message is a hint for people.
+type errorBody struct {
+	Error *apperr.Error `json:"error"`
+}
+
 func (s *Server) writeError(w http.ResponseWriter, err error) {
 	e := s.reportable(err)
-	writeJSON(w, statusOf[e.Code], map[string]string{"error": e.Message})
+	writeJSON(w, statusOf[e.Code], errorBody{e})
 }
 
 // respond writes v with status, or the error.
