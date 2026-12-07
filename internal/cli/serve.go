@@ -21,7 +21,7 @@ func serve(ctx context.Context, d deps, _ []string) error {
 		return fmt.Errorf("GINKGO_ADMIN_TOKEN must be at least %d characters (try: openssl rand -base64 36)",
 			api.MinAdminTokenLen)
 	}
-	if err := db.Migrate(ctx, d.pool); err != nil {
+	if err := db.Check(ctx, d.pool); err != nil {
 		return err
 	}
 	addr := d.getenv("GINKGO_ADDR")
