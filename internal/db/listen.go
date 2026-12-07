@@ -75,8 +75,8 @@ func (l *Listener) listen(ctx context.Context) error {
 	if _, err := conn.Exec(ctx, "LISTEN "+Channel); err != nil {
 		return err
 	}
-	l.Log.Info("invalidation listener connected")
 	l.OnConnect()
+	l.Log.Info("invalidation listener connected")
 	for {
 		wait, cancel := context.WithTimeout(ctx, l.Idle)
 		n, err := conn.WaitForNotification(wait)

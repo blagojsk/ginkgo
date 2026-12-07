@@ -93,8 +93,8 @@ func TestServeRequiresMigrate(t *testing.T) {
 
 var listening = regexp.MustCompile(`"msg":"listening","addr":"([^"]+)"`)
 
-// serve runs the server until the test ends and returns its base URL.
-func serve(t *testing.T, env map[string]string) string {
+// serve runs the server until the test ends and returns its base URL and log.
+func serve(t *testing.T, env map[string]string) (string, *syncBuffer) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	var errOut syncBuffer
@@ -110,11 +110,11 @@ func serve(t *testing.T, env map[string]string) string {
 	})
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if m := listening.FindStringSubmatch(errOut.String()); m != nil {
-			return "http://" + m[1]
+			return "http://" + m[1], &errOut
 		}
 	}
 	t.Fatalf("server did not start: %s", errOut.String())
-	return ""
+	return "", nil
 }
 
 func TestServe(t *testing.T) {
@@ -123,7 +123,7 @@ func TestServe(t *testing.T) {
 		t.Fatalf("migrate: %+v", r)
 	}
 	env["GINKGO_ADMIN_TOKEN"] = strings.Repeat("x", 32)
-	base := serve(t, env)
+	base, _ := serve(t, env)
 	res, err := http.Get(base + "/healthz")
 	testdb.Must(t, err)
 	var health map[string]string
@@ -175,7 +175,7 @@ func TestServeSeesChangesAtOnce(t *testing.T) {
 		t.Fatalf("key create: %+v", r)
 	}
 	key := strings.TrimSpace(r.stdout)
-	base := serve(t, env)
+	base, _ := serve(t, env)
 	me := func() (int, map[string]any) {
 		req, _ := http.NewRequest("GET", base+"/v1/me", nil)
 		req.Header.Set("Authorization", "Bearer "+key)
@@ -208,6 +208,74 @@ func TestServeSeesChangesAtOnce(t *testing.T) {
 	})
 	must("key", "revoke", id[1])
 	eventually(t, "key revoked", func() bool { status, _ := me(); return status == 401 })
+}
+
+// TestServeCatchesUpAfterReconnecting: an announcement made while the
+// server's listener is down is lost, so on reconnecting the server drops its
+// caches rather than serve what they hold until the TTL ends.
+func TestServeCatchesUpAfterReconnecting(t *testing.T) {
+	env, ctx := dbEnv(t), context.Background()
+	pool := testdb.Open(t)
+	must := func(args ...string) result {
+		t.Helper()
+		r := run(ctx, env, args...)
+		if r.code != 0 {
+			t.Fatalf("%v: %+v", args, r)
+		}
+		return r
+	}
+	for _, args := range [][]string{{"migrate"}, {"org", "create", "acme"}, {"user", "create", "ana"},
+		{"org", "add-member", "acme", "@ana"}, {"workspace", "create", "acme/payments"},
+		{"workspace", "add-member", "acme/payments", "@ana"}} {
+		must(args...)
+	}
+	key := strings.TrimSpace(must("key", "create", "@ana", "laptop").stdout)
+	base, logged := serve(t, env)
+	inPayments := func() bool {
+		req, _ := http.NewRequest("GET", base+"/v1/me", nil)
+		req.Header.Set("Authorization", "Bearer "+key)
+		res, err := http.DefaultClient.Do(req)
+		testdb.Must(t, err)
+		defer res.Body.Close()
+		var body struct{ Workspaces map[string]string }
+		testdb.Must(t, json.NewDecoder(res.Body).Decode(&body))
+		return body.Workspaces["acme/payments"] != ""
+	}
+	listeners := func() (n int) {
+		testdb.Must(t, pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE application_name = 'ginkgod-listener' AND datname = current_database()`).Scan(&n))
+		return n
+	}
+	// Once connected, the listener drops nothing more until it reconnects.
+	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(logged.String(), "listener connected"); {
+		if time.Now().After(deadline) {
+			t.Fatalf("the listener did not connect: %s", logged.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !inPayments() { // now cached for 30s
+		t.Fatal("ana is not in acme/payments")
+	}
+	testdb.Must(t, pool.QueryRow(ctx, `SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity
+		WHERE application_name = 'ginkgod-listener' AND datname = current_database()`).Scan(new(int)))
+	for deadline := time.Now().Add(5 * time.Second); listeners() != 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the listener's backend is still there")
+		}
+	}
+	must("workspace", "remove-member", "acme/payments", "@ana")
+	if !inPayments() {
+		t.Fatal("the change arrived while the listener was down")
+	}
+	// The listener retries after 5s; the cached membership would last 30s.
+	for deadline := time.Now().Add(15 * time.Second); inPayments(); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("still cached 15s after the listener went down")
+		}
+	}
+	if listeners() != 1 {
+		t.Errorf("listeners after reconnecting: %d", listeners())
+	}
 }
 
 // TestRefusals: every way a command can fail exits 1 and says why.
