@@ -21,7 +21,7 @@ check: quick heavy
 quick: gofmt-check vet staticcheck columns
 
 gofmt-check:
-	@out="$$($$(go env GOROOT)/bin/gofmt -l .)"; \
+	@out="$$(git ls-files -z '*.go' | xargs -0 $$(go env GOROOT)/bin/gofmt -l)"; \
 	if [ -n "$$out" ]; then echo "gofmt would rewrite:"; echo "$$out"; exit 1; fi
 
 vet:
