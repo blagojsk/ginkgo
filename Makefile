@@ -1,16 +1,63 @@
-TEST_DB := postgres://postgres:ginkgo@localhost:55432/ginkgo?sslmode=disable
+SHELL := /bin/bash
 
-.PHONY: build test bench db db-stop provision deploy key admin logs
+STATICCHECK := honnef.co/go/tools/cmd/staticcheck@v0.8.2
+GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.10.0
+
+# A throwaway Postgres named and ported from this tree's path, so two trees never share one.
+SLOT    := $(shell printf '%s' "$(CURDIR)" | cksum | awk '{print $$1 % 900}')
+GATE_PG := ginkgo-gate-pg-$(SLOT)
+GATE_PORT := $(shell echo $$((33000 + $(SLOT))))
+GATE_DB := postgres://postgres:ginkgo@127.0.0.1:$(GATE_PORT)/ginkgo?sslmode=disable
+
+# A long-lived Postgres for working on the code (make test, make bench, go run).
+DEV_DB := postgres://postgres:ginkgo@localhost:55432/ginkgo?sslmode=disable
+
+.PHONY: check quick heavy gofmt-check vet staticcheck columns build vulncheck test-race \
+	test bench db db-stop provision deploy key admin logs
+
+# Every gate: `mkdir -p logs && make check > logs/check.log 2>&1`, then read the exit code.
+check: quick heavy
+
+quick: gofmt-check vet staticcheck columns
+
+gofmt-check:
+	@out="$$($$(go env GOROOT)/bin/gofmt -l .)"; \
+	if [ -n "$$out" ]; then echo "gofmt would rewrite:"; echo "$$out"; exit 1; fi
+
+vet:
+	go vet ./...
+
+staticcheck:
+	go run $(STATICCHECK) ./...
+
+columns:
+	scripts/check-columns.sh
+
+heavy: build vulncheck test-race
 
 build:
+	go build ./...
+
+vulncheck:
+	go run $(GOVULNCHECK) ./...
+
+# Every package against one tmpfs Postgres, removed with its volume.
+test-race:
+	docker rm -fv $(GATE_PG) > /dev/null 2>&1 || true
+	docker run -d --name $(GATE_PG) --tmpfs /var/lib/postgresql -e POSTGRES_PASSWORD=ginkgo \
+		-e POSTGRES_DB=ginkgo -p 127.0.0.1:$(GATE_PORT):5432 postgres:18 > /dev/null
+	trap 'docker rm -fv $(GATE_PG) > /dev/null' EXIT; \
+	until docker exec $(GATE_PG) pg_isready -q -h 127.0.0.1 -U postgres; do sleep 0.3; done; \
+	GINKGO_TEST_DATABASE_URL='$(GATE_DB)' go test -race -count=1 -p 1 ./...
+
+build-bin:
 	go build -o bin/ginkgod ./cmd/ginkgod
 
-# Integration tests against a throwaway Postgres 18 in Docker.
 test: db
-	GINKGO_TEST_DATABASE_URL='$(TEST_DB)' go test -count=1 -p 1 -short ./...
+	GINKGO_TEST_DATABASE_URL='$(DEV_DB)' go test -count=1 -p 1 -short ./...
 
 bench: db
-	GINKGO_TEST_DATABASE_URL='$(TEST_DB)' go test -count=1 -run TestLatency -v ./internal/api
+	GINKGO_TEST_DATABASE_URL='$(DEV_DB)' go test -count=1 -run TestLatency -v ./internal/api
 
 db:
 	@docker inspect ginkgo-pg >/dev/null 2>&1 || docker run -d --rm --name ginkgo-pg \
@@ -18,12 +65,13 @@ db:
 	@until docker exec ginkgo-pg pg_isready -q -U postgres; do sleep 0.3; done
 
 db-stop:
-	docker rm -f ginkgo-pg
+	docker rm -fv ginkgo-pg
 
 # --- host operations; DEPLOY_HOST is an SSH host alias ---------------------
 
 provision:
-	@test -n "$(DEPLOY_HOST)" && test -n "$(DOMAIN)" || (echo "usage: make provision DEPLOY_HOST=host DOMAIN=memory.example.com"; exit 1)
+	@test -n "$(DEPLOY_HOST)" && test -n "$(DOMAIN)" || \
+		(echo "usage: make provision DEPLOY_HOST=host DOMAIN=memory.example.com"; exit 1)
 	ssh $(DEPLOY_HOST) 'rm -rf /tmp/ginkgo-deploy && mkdir -p /tmp/ginkgo-deploy'
 	scp -q deploy/* $(DEPLOY_HOST):/tmp/ginkgo-deploy/
 	ssh $(DEPLOY_HOST) 'bash /tmp/ginkgo-deploy/provision.sh $(DOMAIN)'
@@ -33,8 +81,10 @@ deploy:
 
 # make key DEPLOY_HOST=host OWNER=@ana NAME=laptop   (OWNER: @user, org or org/workspace)
 key:
-	@test -n "$(OWNER)" && test -n "$(NAME)" || (echo "usage: make key DEPLOY_HOST=host OWNER=@user|org|org/workspace NAME=key-name"; exit 1)
-	ssh $(DEPLOY_HOST) "sudo -u ginkgo bash -c 'set -a; . /etc/ginkgo/ginkgod.env; /opt/ginkgo/ginkgod key create $(OWNER) $(NAME)'"
+	@test -n "$(OWNER)" && test -n "$(NAME)" || \
+		(echo "usage: make key DEPLOY_HOST=host OWNER=@user|org|org/workspace NAME=key-name"; exit 1)
+	ssh $(DEPLOY_HOST) "sudo -u ginkgo bash -c 'set -a; . /etc/ginkgo/ginkgod.env; \
+		/opt/ginkgo/ginkgod key create $(OWNER) $(NAME)'"
 
 # Any other admin command on the host: make admin DEPLOY_HOST=host CMD="org create acme"
 admin:
