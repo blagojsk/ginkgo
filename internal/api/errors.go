@@ -38,7 +38,11 @@ type errorBody struct {
 
 func (s *Server) writeError(w http.ResponseWriter, err error) {
 	e := s.reportable(err)
-	writeJSON(w, statusOf[e.Code], errorBody{e})
+	status, ok := statusOf[e.Code]
+	if !ok {
+		status = http.StatusInternalServerError
+	}
+	writeJSON(w, status, errorBody{e})
 }
 
 // respond writes v with status, or the error.
