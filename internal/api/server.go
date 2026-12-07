@@ -12,6 +12,7 @@ import (
 	"github.com/blagojsk/ginkgo/internal/apperr"
 	"github.com/blagojsk/ginkgo/internal/auth"
 	"github.com/blagojsk/ginkgo/internal/store"
+	"github.com/blagojsk/ginkgo/internal/version"
 )
 
 const maxBody = 128 << 10 // 128 KiB: 64 KiB content + metadata + JSON overhead
@@ -36,6 +37,15 @@ func workspaceOr(r *http.Request, v string) string {
 	return r.Header.Get(WorkspaceHeader)
 }
 
+// build is this binary's build info, under the version the server reports.
+func (s *Server) build() version.Info {
+	info := version.Get()
+	if s.Version != "" {
+		info.Version = s.Version
+	}
+	return info
+}
+
 type ctxKey struct{}
 
 func principalFrom(ctx context.Context) *store.Principal {
@@ -48,6 +58,10 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "version": s.Version})
+	})
+
+	mux.HandleFunc("GET /version", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, s.build())
 	})
 
 	v1 := http.NewServeMux()

@@ -13,7 +13,16 @@ import (
 
 	"github.com/blagojsk/ginkgo/internal/cli"
 	"github.com/blagojsk/ginkgo/internal/testdb"
+	"github.com/blagojsk/ginkgo/internal/version"
 )
+
+func TestVersion(t *testing.T) {
+	r := run(context.Background(), nil, "version")
+	var info version.Info
+	if r.code != 0 || json.Unmarshal([]byte(r.stdout), &info) != nil || info != version.Get() {
+		t.Errorf("version: %+v", r)
+	}
+}
 
 // syncBuffer is written by a running server while the test reads it.
 type syncBuffer struct {

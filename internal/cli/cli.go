@@ -6,6 +6,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,9 +15,8 @@ import (
 	"github.com/blagojsk/ginkgo/internal/auth"
 	"github.com/blagojsk/ginkgo/internal/db"
 	"github.com/blagojsk/ginkgo/internal/store"
+	"github.com/blagojsk/ginkgo/internal/version"
 )
-
-var version = "dev"
 
 const usage = `usage:
   ginkgod serve | migrate | version
@@ -54,8 +54,7 @@ func run(ctx context.Context, args []string, e env) error {
 		return errUsage
 	}
 	if args[0] == "version" {
-		fmt.Fprintln(e.stdout, version)
-		return nil
+		return json.NewEncoder(e.stdout).Encode(version.Get())
 	}
 	cmd, err := lookup(args)
 	if err != nil {

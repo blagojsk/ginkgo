@@ -10,14 +10,14 @@
 set -euo pipefail
 
 HOST="${DEPLOY_HOST:?set DEPLOY_HOST to the SSH host to deploy to}"
-VERSION="$(git describe --tags --always --dirty 2>/dev/null || echo dev)"
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 
-echo "building ginkgod $VERSION"
+# The toolchain stamps the version from git: the tag, the revision, and
+# whether the tree was dirty.
 CGO_ENABLED=0 GOOS=linux GOARCH="${GOARCH:-amd64}" \
-  go build -trimpath -ldflags "-s -w -X github.com/blagojsk/ginkgo/internal/cli.version=$VERSION" \
-  -o "$OUT/ginkgod" ./cmd/ginkgod
+  go build -trimpath -ldflags "-s -w" -o "$OUT/ginkgod" ./cmd/ginkgod
+echo "built ginkgod $(go version -m "$OUT/ginkgod" | awk '$1 == "mod" { print $3 }')"
 
 scp -q "$OUT/ginkgod" "$HOST:/opt/ginkgo/ginkgod.new"
 
@@ -25,6 +25,7 @@ ssh "$HOST" 'bash -s' <<'REMOTE'
 set -euo pipefail
 cd /opt/ginkgo
 chmod 0755 ginkgod.new
+want="$(./ginkgod.new version)"
 
 # Migrate with the new binary, as the service user and with its environment,
 # before anything is swapped. On failure the running release is untouched.
@@ -38,9 +39,10 @@ fi
 mv ginkgod.new ginkgod
 systemctl restart ginkgod
 
+# Healthy means the new binary is the one answering: /version matches it.
 for _ in $(seq 1 20); do
-  if curl -fsS http://127.0.0.1:8090/healthz >/dev/null 2>&1; then
-    echo "healthy: $(curl -fsS http://127.0.0.1:8090/healthz)"
+  if [ "$(curl -fsS http://127.0.0.1:8090/version 2>/dev/null)" = "$want" ]; then
+    echo "healthy: $want"
     exit 0
   fi
   sleep 0.5

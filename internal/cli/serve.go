@@ -11,6 +11,7 @@ import (
 
 	"github.com/blagojsk/ginkgo/internal/api"
 	"github.com/blagojsk/ginkgo/internal/db"
+	"github.com/blagojsk/ginkgo/internal/version"
 )
 
 const shutdownGrace = 10 * time.Second
@@ -33,7 +34,7 @@ func serve(ctx context.Context, d deps, _ []string) error {
 		return err
 	}
 	log := slog.New(slog.NewJSONHandler(d.stderr, nil))
-	s := &api.Server{Store: d.st, Auth: d.au, Log: log, Version: version, AdminToken: adminToken}
+	s := &api.Server{Store: d.st, Auth: d.au, Log: log, Version: version.Get().Version, AdminToken: adminToken}
 	srv := &http.Server{
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
