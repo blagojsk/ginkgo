@@ -14,7 +14,8 @@ access, search or precedence.
   to `org` and `workspace` scopes; the operator sees counts only for `user` and `user@workspace`.
 - **Never pick a layer for the caller.** `remember` and `POST /v1/memories` take an explicit `layer`; there is no
   default.
-- **Never put agent-written text into the DOM as HTML.** The admin UI builds nodes with `createElement`/`textContent`.
+- **Never put agent-written text into the DOM as HTML.** The web UIs (`/admin`, `/app`) build nodes with
+  `createElement`/`textContent`.
 - **Never commit secrets or personal data**: env files, dumps, keys, real names or addresses. Examples use `acme`,
   `ana`, `memory.example.com`.
 
@@ -40,8 +41,9 @@ access, search or precedence.
 
 - Integration tests run against a real PostgreSQL 18; no mocks of the store. New behaviour comes with a test that fails
   without it.
-- The admin UI stays plain JavaScript with no build step. Its tests (`test/ui`, `make ui-test`) use Node's own test
-  runner over a fake DOM that throws on any HTML-parsing sink; no npm packages.
+- The web UIs (`internal/api/ui` for `/admin`, `internal/api/app` for `/app`, sharing `ui/lib.js`) stay plain
+  JavaScript with no build step. Their tests (`test/ui`, `make ui-test`) use Node's own test runner over a fake DOM
+  that throws on any HTML-parsing sink; no npm packages.
 - `-count=1` is what makes a run evidence; a cached `ok` is not.
 - Tests skip without `GINKGO_TEST_DATABASE_URL`, so a run that printed no failures but set no database proved nothing.
 

@@ -1,6 +1,7 @@
-// Package api exposes the store over a JSON HTTP API (/v1), over MCP (/mcp)
-// and to the operator UI (/admin). All three are thin: access rules live in
-// package store, and errors are apperr codes mapped to HTTP in errors.go.
+// Package api exposes the store over a JSON HTTP API (/v1), over MCP (/mcp),
+// to each user's own view (/app) and to the operator UI (/admin). All of them
+// are thin: access rules live in package store, and errors are apperr codes
+// mapped to HTTP in errors.go.
 package api
 
 import (
@@ -76,6 +77,12 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/v1/", s.requireKey(v1))
 
 	mux.Handle("/mcp", s.mcpHandler())
+	app := s.appHandler()
+	mux.Handle("/app", app)
+	mux.Handle("/app/", app)
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/app/", http.StatusFound)
+	})
 	if s.AdminToken != "" {
 		admin := s.adminHandler()
 		mux.Handle("/admin", admin)

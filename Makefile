@@ -33,7 +33,7 @@ staticcheck:
 columns:
 	scripts/check-columns.sh
 
-# The admin UI's tests: Node's own test runner over a fake DOM, no packages.
+# The web UIs' tests (/admin and /app): Node's own test runner over a fake DOM, no packages.
 ui-test:
 	node --test test/ui/*.test.mjs
 

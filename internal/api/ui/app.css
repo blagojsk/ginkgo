@@ -163,6 +163,10 @@ textarea { width: 100%; min-height: 140px; resize: vertical; line-height: 1.5; }
 .chart .col.hover rect.seg { filter: brightness(1.12); }
 .chart .crosshair { stroke: var(--axis); stroke-width: 1; }
 .chart .bar { fill: var(--gold); }
+.chart .bar.m-org { fill: var(--l-org); }
+.chart .bar.m-user { fill: var(--l-user); }
+.chart .bar.m-workspace { fill: var(--l-ws); }
+.chart .bar.m-user_workspace { fill: var(--l-uws); }
 .chart .bar-row { cursor: pointer; }
 .chart .bar-row:hover .bar { filter: brightness(1.12); }
 .chart .bar-label { fill: var(--ink-2); font-size: 12px; }
@@ -266,3 +270,6 @@ pre.json { margin: 0; padding: 10px 12px; background: var(--surface-2); border-r
   .sidebar-foot { margin: 0 0 0 auto; }
   .content { padding: 16px; }
 }
+tr.link-row { cursor: pointer; }
+tr.link-row:hover td { background: var(--surface-2); }
+pre.memory-text { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }

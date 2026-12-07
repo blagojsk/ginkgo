@@ -10,7 +10,7 @@ import (
 // and put after it, would keep the revoked key working, so it is not cached.
 func TestCacheDropsAStaleLookup(t *testing.T) {
 	a := New(nil)
-	h := hash("gk_x")
+	h := Hash("gk_x")
 	p := &store.Principal{KeyID: "k1"}
 	for name, invalidate := range map[string]func(){
 		"revoked": func() { a.Invalidate("key:k1") },
@@ -35,13 +35,13 @@ func TestCacheIsBounded(t *testing.T) {
 	a := New(nil)
 	a.maxCached = 2
 	for _, k := range []string{"gk_a", "gk_b", "gk_c"} {
-		_, gen := a.lookup(hash(k))
-		a.put(hash(k), &store.Principal{KeyID: k}, gen)
+		_, gen := a.lookup(Hash(k))
+		a.put(Hash(k), &store.Principal{KeyID: k}, gen)
 	}
 	if len(a.cache) != 1 {
 		t.Errorf("%d cached, want only the newest", len(a.cache))
 	}
-	if p, _ := a.lookup(hash("gk_c")); p == nil {
+	if p, _ := a.lookup(Hash("gk_c")); p == nil {
 		t.Error("the newest key is not cached")
 	}
 }

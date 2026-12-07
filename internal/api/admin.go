@@ -3,7 +3,9 @@ package api
 // Management UI and its API, mounted under /admin only when an admin token
 // is configured. The token is exchanged for a random server-side session in
 // an HttpOnly, SameSite=Strict cookie. Agent API keys don't work here, and the
-// admin cookie does nothing on /v1 or /mcp (those read only the bearer header).
+// admin cookie does nothing on /v1, /mcp or /app (/v1 and /mcp read only the
+// bearer header; /app has its own cookie). Users browse their own memories at
+// /app (app.go), never through this API.
 
 import (
 	"crypto/sha256"
@@ -60,8 +62,7 @@ func (s *Server) adminHandler() http.Handler {
 
 	mux := http.NewServeMux()
 	mux.Handle("/admin/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c, err := r.Cookie(sessionCookie)
-		if err != nil || !sess.valid(c.Value) {
+		if _, ok := sess.get(cookieValue(r, sessionCookie)); !ok {
 			s.writeError(w, apperr.New(apperr.Unauthorized, "not signed in", nil))
 			return
 		}
@@ -84,20 +85,12 @@ func (s *Server) adminHandler() http.Handler {
 			s.writeError(w, apperr.New(apperr.Unauthorized, "wrong admin token", nil))
 			return
 		}
-		http.SetCookie(w, &http.Cookie{
-			Name: sessionCookie, Value: sess.create(), Path: "/admin",
-			HttpOnly: true, SameSite: http.SameSiteStrictMode,
-			Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
-			MaxAge: int(sessionTTL / time.Second),
-		})
+		setSessionCookie(w, r, sessionCookie, "/admin", sess.create([32]byte{}))
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
 	mux.HandleFunc("POST /admin/logout", func(w http.ResponseWriter, r *http.Request) {
-		if c, err := r.Cookie(sessionCookie); err == nil {
-			sess.drop(c.Value)
-		}
-		http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/admin", MaxAge: -1,
-			HttpOnly: true, SameSite: http.SameSiteStrictMode})
+		sess.drop(cookieValue(r, sessionCookie))
+		clearSessionCookie(w, sessionCookie, "/admin")
 		w.WriteHeader(http.StatusNoContent)
 	})
 
@@ -118,14 +111,5 @@ func (s *Server) adminHandler() http.Handler {
 		http.Redirect(w, r, "/admin/", http.StatusMovedPermanently)
 	})
 
-	// Rejects cross-site POST/PATCH/DELETE (CSRF) using Sec-Fetch-Site/Origin.
-	protected := http.NewCrossOriginProtection().Handler(mux)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := w.Header()
-		h.Set("Content-Security-Policy", csp)
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("X-Frame-Options", "DENY")
-		protected.ServeHTTP(w, r)
-	})
+	return hardened(mux)
 }

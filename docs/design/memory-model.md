@@ -164,8 +164,13 @@ says nobody reads a user's L2/L4, so:
   The operator manages orgs, users, workspaces, members and keys, reads
   and edits L1/L3 content, and sees only counts for L2/L4. This limits
   what the UI *shows*; it is not a guarantee against the operator, who can
-  mint a key for any user and runs the database. Self-service sign-in for
-  users is not built yet.
+  mint a key for any user and runs the database.
+
+A user sees their own memories, personal layers included, at `/app`: they
+sign in with one of their own API keys, which the server swaps for a session
+cookie holding only the key's hash. The page reads through the same `/v1`
+handlers an agent calls (`me`, `list`, `get`, read-only), so it shows exactly
+what that key can read and nothing an operator screen shows.
 - **B2: full read with an audit log.** The operator can open any memory;
   every read of L2/L4 content is logged and visible to that user.
 
