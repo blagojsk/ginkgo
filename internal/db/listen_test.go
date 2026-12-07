@@ -5,8 +5,11 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -100,7 +103,8 @@ func TestListener(t *testing.T) {
 	// can drop what was announced while it was away.
 	var killed int
 	testdb.Must(t, pool.QueryRow(context.Background(), `SELECT count(pg_terminate_backend(pid))
-		FROM pg_stat_activity WHERE application_name = $1`, db.ListenerName).Scan(&killed))
+		FROM pg_stat_activity WHERE application_name = $1 AND datname = current_database()`, db.ListenerName).
+		Scan(&killed))
 	if killed == 0 {
 		t.Fatal("no listener connection to terminate")
 	}
@@ -110,6 +114,104 @@ func TestListener(t *testing.T) {
 		t.Fatalf("got %q", p)
 	}
 	if logged.count("invalidation listener down") != 1 || logged.count("invalidation listener connected") != 2 {
+		t.Errorf("log: %s", logged.b.String())
+	}
+}
+
+// stallProxy forwards TCP to target until stall, after which the connections
+// open then stay open but carry nothing, like a peer that vanished.
+type stallProxy struct {
+	mu      sync.Mutex
+	stalled []*atomic.Bool
+	conns   []net.Conn
+}
+
+func newStallProxy(t *testing.T, target string) (*stallProxy, int) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	testdb.Must(t, err)
+	p := &stallProxy{}
+	t.Cleanup(func() {
+		ln.Close()
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		for _, c := range p.conns {
+			c.Close()
+		}
+	})
+	go func() {
+		for {
+			down, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			up, err := net.Dial("tcp", target)
+			if err != nil {
+				down.Close()
+				continue
+			}
+			stalled := new(atomic.Bool)
+			p.mu.Lock()
+			p.stalled, p.conns = append(p.stalled, stalled), append(p.conns, down, up)
+			p.mu.Unlock()
+			go pipe(up, down, stalled)
+			go pipe(down, up, stalled)
+		}
+	}()
+	return p, ln.Addr().(*net.TCPAddr).Port
+}
+
+func pipe(dst, src net.Conn, stalled *atomic.Bool) {
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := src.Read(buf)
+		if err != nil {
+			dst.Close()
+			return
+		}
+		if !stalled.Load() {
+			dst.Write(buf[:n]) //nolint:errcheck // a failed write shows up as a failed read on the other side
+		}
+	}
+}
+
+func (p *stallProxy) stall() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, s := range p.stalled {
+		s.Store(true)
+	}
+}
+
+// TestListenerNoticesASilentPeer: an idle connection is pinged and kept while
+// it answers; one that stops answering, without being closed, is replaced.
+func TestListenerNoticesASilentPeer(t *testing.T) {
+	pool := testdb.Open(t)
+	cfg := pool.Config().ConnConfig
+	proxy, port := newStallProxy(t, net.JoinHostPort(cfg.Host, strconv.Itoa(int(cfg.Port))))
+	var logged logBuffer
+	l := db.NewListener(pool, slog.New(slog.NewTextHandler(&logged, nil)), nil, nil)
+	l.Config.Host, l.Config.Port, l.Config.Fallbacks = "127.0.0.1", uint16(port), nil
+	l.Idle = 50 * time.Millisecond
+	connects, payloads := started(context.Background(), t, l)
+	await(t, "connect", connects)
+
+	time.Sleep(4 * l.Idle) // several idle pings
+	announce(t, pool, "user:after-idle", true)
+	if p := await(t, "notify after idle pings", payloads); p != "user:after-idle" {
+		t.Fatalf("got %q", p)
+	}
+	if logged.count("listener down") != 0 {
+		t.Fatalf("an idle connection was dropped: %s", logged.b.String())
+	}
+
+	proxy.stall()
+	await(t, "reconnect after the peer went silent", connects)
+	announce(t, pool, "user:after-stall", true)
+	if p := await(t, "notify after reconnect", payloads); p != "user:after-stall" {
+		t.Fatalf("got %q", p)
+	}
+	if logged.count("no answer to a ping") != 1 {
 		t.Errorf("log: %s", logged.b.String())
 	}
 }
