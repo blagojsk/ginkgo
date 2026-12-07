@@ -55,7 +55,8 @@ make db
 docker exec ginkgo-pg createdb -U postgres ginkgo_dev
 docker exec ginkgo-pg psql -U postgres -d ginkgo_dev -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm'
 export GINKGO_DATABASE_URL='postgres://postgres:ginkgo@localhost:55432/ginkgo_dev?sslmode=disable'
-# Listens on 127.0.0.1:8090 and migrates on start
+go run ./cmd/ginkgod migrate
+# Listens on 127.0.0.1:8090; refuses a schema that isn't migrated
 go run ./cmd/ginkgod serve
 ```
 
@@ -114,7 +115,8 @@ claude mcp add --transport http ginkgo https://memory.example.com/mcp \
 Workspaces are always written `org/name` or `~/name` (personal; created on
 first write). `X-Ginkgo-Workspace` sets the workspace context for every call (any call can
 override it with `workspace`). MCP tools: `remember`, `recall`, `get_memory`,
-`update_memory`, `promote_memory`, `forget`. `remember` always takes an
+`update_memory`, `promote_memory`, `forget`, `whoami` (who you act as, the workspace in context and the layers you
+may write). `remember` always takes an
 explicit `layer`; there is no default.
 
 ### HTTP
@@ -124,20 +126,25 @@ All `/v1` routes take `Authorization: Bearer gk_...` and honour
 
 | method | path | |
 |---|---|---|
-| `POST` | `/v1/memories` | `{"content", "layer", "workspace"?, "org"?, "key"?, "tags"?, "metadata"?}` → 201. An existing key in the same scope is replaced. |
+| `POST` | `/v1/memories` | `{"content", "layer", "workspace"?, "org"?, "key"?, "tags"?, "metadata"?}` → 201. An existing key in the same scope is replaced, and the response says `"replaced"`. |
 | `GET` | `/v1/memories` | `?q=&workspace=&layer=&tag=&key=&all=true&include_shadowed=true&limit=&before=` |
 | `POST` | `/v1/search` | `{"query", "workspace"?, "layers"?, "tags"?, "key"?, "include_shadowed"?, "all"?, "limit"?}` |
 | `GET` `PATCH` `DELETE` | `/v1/memories/{id}` | patch any of `content`, `key` (`""` removes), `tags`, `metadata` |
-| `POST` | `/v1/memories/{id}/promote` | `{"layer", "workspace"?}`: copy into another layer you may write |
+| `POST` | `/v1/memories/{id}/promote` | `{"layer", "workspace"?, "org"?}`: copy into another layer you may write; the copy keeps the original author, records `promoted_by` and says `"replaced"` when keyed |
 | `GET` | `/v1/me` | the caller, its orgs and workspaces |
 | `GET` | `/healthz` | no auth |
+| `GET` | `/version` | no auth: `{"version", "revision", "modified", "go"}` from the build |
 
 Memories you can't read return 404. Changing one you can read but not write
 returns 403, and so does using a workspace you don't belong to as context.
 
-Keys are cached for 60 s and memberships for 30 s. Changes made through the
-server (UI or API) apply at once; changes made with the CLI or another
-process can take that long to reach a running server.
+Errors are `{"error": {"code", "message"?, "details"?}}`, where `code` is one of `invalid`, `unauthorized`,
+`forbidden`, `not_found`, `method_not_allowed`, `conflict`, `too_large` or `internal`. Clients should key on `code`;
+`message` is for people. MCP tool errors carry the same JSON as their text.
+
+Changes to keys and memberships, made by any process (UI, API or CLI), are announced over PostgreSQL
+LISTEN/NOTIFY and apply at once. The caches (keys 60 s, memberships 30 s) only bound staleness while a server's
+listener connection is down.
 
 ## Speed
 
@@ -178,6 +185,7 @@ ginkgod key create @ana laptop
 ginkgod key create acme/payments ci
 ginkgod key list
 ginkgod key revoke <id>
+ginkgod migrate
 ginkgod org remove-member acme ana
 ginkgod workspace remove-member acme/payments ana
 ginkgod version
@@ -200,8 +208,12 @@ make admin     DEPLOY_HOST=<ssh-host> CMD="org create acme"
 make key       DEPLOY_HOST=<ssh-host> OWNER=@ana NAME=laptop
 ```
 
-`deploy` builds a static linux/amd64 binary, swaps it in, health-checks it and
-rolls back if the check fails.
+`deploy` builds a static linux/amd64 binary and runs `ginkgod migrate` with it before the swap, aborting if that
+fails. It then swaps the binary in, checks that `/version` answers with the new build, and rolls the binary back if
+not; migrations are expand-only, so the schema stays.
+
+Pushing a `v*` tag on `main` makes `.github/workflows/release.yml` publish static linux amd64 and arm64 binaries with
+`SHA256SUMS`.
 
 ## Configuration
 
