@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"regexp"
 	"strings"
@@ -207,4 +208,81 @@ func TestServeSeesChangesAtOnce(t *testing.T) {
 	})
 	must("key", "revoke", id[1])
 	eventually(t, "key revoked", func() bool { status, _ := me(); return status == 401 })
+}
+
+// TestRefusals: every way a command can fail exits 1 and says why.
+func TestRefusals(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name string
+		env  map[string]string
+		args []string
+		want string
+	}{
+		{"no command", nil, nil, "usage:"},
+		{"unknown command", nil, []string{"org", "explode"}, "usage:"},
+		{"too few arguments", nil, []string{"org", "create"}, "usage:"},
+		{"no database", nil, []string{"migrate"}, "GINKGO_DATABASE_URL is not set"},
+		{"bad database url", map[string]string{"GINKGO_DATABASE_URL": "postgres://%zz"}, []string{"migrate"},
+			"parse database url"},
+	} {
+		if r := run(ctx, c.env, c.args...); r.code != 1 || !strings.Contains(r.stderr, c.want) {
+			t.Errorf("%s: %+v", c.name, r)
+		}
+	}
+
+	env := dbEnv(t)
+	if r := run(ctx, env, "key", "list"); r.code != 1 || !strings.Contains(r.stderr, "api_keys") {
+		t.Errorf("key list before migrating: %+v", r)
+	}
+	if r := run(ctx, env, "migrate"); r.code != 0 {
+		t.Fatalf("migrate: %+v", r)
+	}
+	for _, args := range [][]string{
+		{"org", "create", "Not-OK!"},
+		{"user", "create", "Not-OK!"},
+		{"workspace", "create", "nope"},
+		{"key", "create", "@nobody", "laptop"},
+		{"key", "create", "nope", "ci"},
+		{"key", "revoke", "nope"},
+	} {
+		if r := run(ctx, env, args...); r.code != 1 || !strings.HasPrefix(r.stderr, "ginkgod: ") {
+			t.Errorf("%v: %+v", args, r)
+		}
+	}
+
+	env["GINKGO_ADMIN_TOKEN"] = "short"
+	if r := run(ctx, env, "serve"); r.code != 1 || !strings.Contains(r.stderr, "at least") {
+		t.Errorf("short admin token: %+v", r)
+	}
+	// Without GINKGO_ADDR serve takes 127.0.0.1:8090; hold it, so it fails there.
+	env["GINKGO_ADMIN_TOKEN"], env["GINKGO_ADDR"] = "", ""
+	if ln, err := net.Listen("tcp", "127.0.0.1:8090"); err == nil {
+		defer ln.Close()
+	}
+	if r := run(ctx, env, "serve"); r.code != 1 || !strings.Contains(r.stderr, "127.0.0.1:8090") {
+		t.Errorf("default address taken: %+v", r)
+	}
+}
+
+func TestKeyList(t *testing.T) {
+	env, ctx := dbEnv(t), context.Background()
+	for _, args := range [][]string{{"migrate"}, {"org", "create", "acme"}, {"user", "create", "ana"},
+		{"key", "create", "acme", "ci"}} {
+		if r := run(ctx, env, args...); r.code != 0 {
+			t.Fatalf("%v: %+v", args, r)
+		}
+	}
+	r := run(ctx, env, "key", "create", "@ana", "laptop")
+	if r := run(ctx, env, "key", "revoke", keyID.FindStringSubmatch(r.stderr)[1]); r.code != 0 {
+		t.Fatalf("revoke: %+v", r)
+	}
+	r = run(ctx, env, "key", "list")
+	lines := strings.Split(strings.TrimSpace(r.stdout), "\n")
+	today := time.Now().Format(time.DateOnly)
+	if r.code != 0 || len(lines) != 3 || !strings.HasPrefix(lines[0], "ID") ||
+		!regexp.MustCompile(`acme +org +ci +`+today+` +active$`).MatchString(lines[1]) ||
+		!regexp.MustCompile(`@ana +user +laptop +`+today+` +revoked `+today+`$`).MatchString(lines[2]) {
+		t.Errorf("key list:\n%s", r.stdout)
+	}
 }

@@ -29,3 +29,19 @@ func TestCacheDropsAStaleLookup(t *testing.T) {
 		t.Error("an up-to-date lookup was not cached")
 	}
 }
+
+// TestCacheIsBounded: a full cache starts over rather than growing.
+func TestCacheIsBounded(t *testing.T) {
+	a := New(nil)
+	a.maxCached = 2
+	for _, k := range []string{"gk_a", "gk_b", "gk_c"} {
+		_, gen := a.lookup(hash(k))
+		a.put(hash(k), &store.Principal{KeyID: k}, gen)
+	}
+	if len(a.cache) != 1 {
+		t.Errorf("%d cached, want only the newest", len(a.cache))
+	}
+	if p, _ := a.lookup(hash("gk_c")); p == nil {
+		t.Error("the newest key is not cached")
+	}
+}
