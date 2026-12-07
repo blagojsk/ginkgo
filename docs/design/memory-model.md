@@ -98,8 +98,8 @@ two ways:
 2. **Overrides by key.** A memory may carry an optional `key`
    (for example `code-style.indent`). When several readable layers hold a
    memory with the same key, only the highest-precedence one is returned;
-   the others are reported as `shadowed` (and returned only with
-   `include_shadowed`). This is the real override mechanism: a user can
+   the winner's `shadows` counts the others, which are returned only with
+   `include_shadowed`. This is the real override mechanism: a user can
    override an org convention for one workspace without editing it.
 
 ### Decision A: the order between user-global and workspace — **A1 chosen**

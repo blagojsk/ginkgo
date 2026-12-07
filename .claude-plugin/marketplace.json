@@ -1,0 +1,14 @@
+{
+  "name": "ginkgo",
+  "description": "Long-term memory for AI agents: the ginkgo plugin.",
+  "owner": {
+    "name": "The ginkgo authors"
+  },
+  "plugins": [
+    {
+      "name": "ginkgo",
+      "source": "./plugin",
+      "description": "Connects Claude Code to a ginkgo memory server and teaches it when to recall, remember and share."
+    }
+  ]
+}

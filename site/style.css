@@ -59,9 +59,13 @@ code { font-family: var(--mono); font-size: 0.88em; }
   position: sticky; top: 0; z-index: 10;
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
   padding: 12px max(24px, calc((100vw - 1040px) / 2));
-  background: color-mix(in srgb, var(--page) 88%, transparent);
+  background: var(--page);
+  -webkit-backdrop-filter: saturate(1.4) blur(8px);
   backdrop-filter: saturate(1.4) blur(8px);
   border-bottom: 1px solid var(--border);
+}
+@supports (background: color-mix(in srgb, red 50%, transparent)) {
+  .top { background: color-mix(in srgb, var(--page) 88%, transparent); }
 }
 .brand { display: flex; align-items: center; gap: 8px; text-decoration: none; font-weight: 600; font-size: 18px; }
 .top nav { display: flex; align-items: center; gap: 20px; font-size: 14px; }
@@ -134,6 +138,7 @@ pre code { font-size: inherit; }
   font: 500 12px var(--font);
 }
 .copy:hover { color: var(--ink); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .tools-line { color: var(--muted); font-size: 14px; margin: 14px 0 0; line-height: 2; }
 .tools-line code {
   color: var(--ink-2); background: var(--surface-2); border: 1px solid var(--border);
@@ -143,7 +148,7 @@ pre code { font-size: inherit; }
 .more:hover { text-decoration: underline; }
 
 .btn-lg { padding: 11px 18px; font-size: 15px; }
-.cup { width: 16px; height: 16px; fill: none; stroke: #c98500; stroke-width: 1.5; stroke-linejoin: round; }
+.cup { width: 16px; height: 16px; fill: none; stroke-width: 1.5; stroke-linejoin: round; }
 .btn-coffee { --coffee: #ffdd00; background: var(--coffee); border-color: var(--coffee); color: #0b0b0b; }
 .btn-coffee .cup { stroke: #0b0b0b; }
 .btn-coffee:hover { filter: brightness(1.04); border-color: var(--coffee); }
@@ -170,4 +175,6 @@ footer a:hover { color: var(--ink); }
   .facts { grid-template-columns: repeat(2, 1fr); }
   .layers-wrap { grid-template-columns: 1fr; }
   .l-ws, .l-user, .l-org { margin-left: 0; }
+  .code:has(.copy:not([hidden])) pre { padding-top: 44px; }
+  section.support { padding: 20px; }
 }
