@@ -2,14 +2,17 @@ package store
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/blagojsk/ginkgo/internal/db"
 )
 
 // MembershipTTL bounds how stale a cached membership can get when a change
-// made elsewhere is not announced to this process.
+// made elsewhere is not announced to this process (its listener is down).
 const MembershipTTL = 30 * time.Second
 
 type orgMember struct{ slug, role string }
@@ -66,6 +69,34 @@ func (s *Store) InvalidateAccess() {
 	s.cache.mu.Lock()
 	clear(s.cache.m)
 	s.cache.mu.Unlock()
+}
+
+// accessChanged prefixes the id of a user whose memberships changed, in an
+// announcement on db.Channel.
+const accessChanged = "user:"
+
+// Invalidate applies an announcement made on db.Channel by any process.
+func (s *Store) Invalidate(payload string) {
+	if userID, ok := strings.CutPrefix(payload, accessChanged); ok {
+		s.cache.evict(userID)
+	}
+}
+
+// changeAccess runs write in a transaction that, on commit, announces that the
+// memberships of the user it returns changed; "" announces nothing.
+func (s *Store) changeAccess(ctx context.Context, write func(tx pgx.Tx) (userID string, err error)) error {
+	var userID string
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var err error
+		if userID, err = write(tx); err != nil || userID == "" {
+			return err
+		}
+		return db.Notify(ctx, tx, accessChanged+userID)
+	})
+	if err == nil && userID != "" {
+		s.cache.evict(userID)
+	}
+	return err
 }
 
 func (s *Store) membership(ctx context.Context, userID string) (*membership, error) {

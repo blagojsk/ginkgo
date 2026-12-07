@@ -42,6 +42,22 @@ func serve(ctx context.Context, d deps, _ []string) error {
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       120 * time.Second, // agents reuse connections
 	}
+	// Membership and key changes made by any process (the CLI included) are
+	// announced; drop what they make stale, and everything after a reconnect.
+	invalidations := db.NewListener(d.pool, log,
+		func() { d.st.InvalidateAccess(); d.au.InvalidateAll() },
+		func(payload string) { d.st.Invalidate(payload); d.au.Invalidate(payload) })
+	listenCtx, stopListening := context.WithCancel(ctx)
+	listening := make(chan struct{})
+	go func() {
+		invalidations.Run(listenCtx)
+		close(listening)
+	}()
+	defer func() {
+		stopListening()
+		<-listening
+	}()
+
 	done := make(chan error, 1)
 	go func() {
 		<-ctx.Done()

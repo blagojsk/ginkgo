@@ -1,7 +1,8 @@
 package store
 
 // Directory: orgs, users, memberships and workspaces. Used by the CLI and
-// the operator UI. Every membership change invalidates the access cache.
+// the operator UI. Every membership change is announced, so every process
+// drops the member's cached access at once.
 
 import (
 	"context"
@@ -204,40 +205,41 @@ func (s *Store) SetOrgMember(ctx context.Context, org, handle, role string) erro
 	if role != "owner" && role != "admin" && role != "member" {
 		return invalid("org role must be owner, admin or member", field("role", "unknown"))
 	}
-	tag, err := s.pool.Exec(ctx, `
-		INSERT INTO org_members (org_id, user_id, role)
-		SELECT o.id, u.id, $3 FROM orgs o, users u WHERE o.slug = $1 AND u.handle = $2
-		ON CONFLICT (org_id, user_id) DO UPDATE SET role = EXCLUDED.role`, org, handle, role)
-	if err != nil {
-		return err
+	return s.changeAccess(ctx, func(tx pgx.Tx) (string, error) {
+		return memberChanged(tx.QueryRow(ctx, `
+			INSERT INTO org_members (org_id, user_id, role)
+			SELECT o.id, u.id, $3 FROM orgs o, users u WHERE o.slug = $1 AND u.handle = $2
+			ON CONFLICT (org_id, user_id) DO UPDATE SET role = EXCLUDED.role
+			RETURNING user_id::text`, org, handle, role), invalid("no such org or user", reason("not_found")))
+	})
+}
+
+// memberChanged scans the id of the member a write changed, or returns none
+// when it changed nothing.
+func memberChanged(row pgx.Row, none error) (string, error) {
+	var userID string
+	err := row.Scan(&userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", none
 	}
-	s.InvalidateAccess()
-	if tag.RowsAffected() == 0 {
-		return invalid("no such org or user", reason("not_found"))
-	}
-	return nil
+	return userID, err
 }
 
 // RemoveOrgMember also removes the user from the org's workspaces. Their
 // personal memories in those workspaces stay theirs but become unreachable.
 func (s *Store) RemoveOrgMember(ctx context.Context, org, handle string) error {
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	return s.changeAccess(ctx, func(tx pgx.Tx) (string, error) {
 		if _, err := tx.Exec(ctx, `
 			DELETE FROM workspace_members wm USING workspaces w, orgs o, users u
 			WHERE wm.workspace_id = w.id AND w.org_id = o.id AND o.slug = $1
 			  AND wm.user_id = u.id AND u.handle = $2`, org, handle); err != nil {
-			return err
+			return "", err
 		}
-		tag, err := tx.Exec(ctx, `
+		return memberChanged(tx.QueryRow(ctx, `
 			DELETE FROM org_members m USING orgs o, users u
-			WHERE m.org_id = o.id AND o.slug = $1 AND m.user_id = u.id AND u.handle = $2`, org, handle)
-		if err == nil && tag.RowsAffected() == 0 {
-			return invalid("not a member", reason("not_member"))
-		}
-		return err
+			WHERE m.org_id = o.id AND o.slug = $1 AND m.user_id = u.id AND u.handle = $2
+			RETURNING m.user_id::text`, org, handle), invalid("not a member", reason("not_member")))
 	})
-	s.InvalidateAccess()
-	return err
 }
 
 func splitPath(path string) (org, slug string, err error) {
@@ -277,22 +279,18 @@ func (s *Store) SetWorkspaceMember(ctx context.Context, path, handle, role strin
 	if err != nil {
 		return err
 	}
-	tag, err := s.pool.Exec(ctx, `
-		INSERT INTO workspace_members (workspace_id, user_id, role)
-		SELECT w.id, u.id, $4 FROM workspaces w
-		JOIN orgs o ON o.id = w.org_id
-		JOIN users u ON u.handle = $3
-		JOIN org_members m ON m.org_id = o.id AND m.user_id = u.id
-		WHERE o.slug = $1 AND w.slug = $2
-		ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = EXCLUDED.role`, org, slug, handle, role)
-	if err != nil {
-		return err
-	}
-	s.InvalidateAccess()
-	if tag.RowsAffected() == 0 {
-		return invalid("no such workspace, or the user is not a member of the org", reason("not_found"))
-	}
-	return nil
+	return s.changeAccess(ctx, func(tx pgx.Tx) (string, error) {
+		return memberChanged(tx.QueryRow(ctx, `
+			INSERT INTO workspace_members (workspace_id, user_id, role)
+			SELECT w.id, u.id, $4 FROM workspaces w
+			JOIN orgs o ON o.id = w.org_id
+			JOIN users u ON u.handle = $3
+			JOIN org_members m ON m.org_id = o.id AND m.user_id = u.id
+			WHERE o.slug = $1 AND w.slug = $2
+			ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = EXCLUDED.role
+			RETURNING user_id::text`, org, slug, handle, role),
+			invalid("no such workspace, or the user is not a member of the org", reason("not_found")))
+	})
 }
 
 func (s *Store) RemoveWorkspaceMember(ctx context.Context, path, handle string) error {
@@ -300,16 +298,11 @@ func (s *Store) RemoveWorkspaceMember(ctx context.Context, path, handle string) 
 	if err != nil {
 		return err
 	}
-	tag, err := s.pool.Exec(ctx, `
-		DELETE FROM workspace_members wm USING workspaces w, orgs o, users u
-		WHERE wm.workspace_id = w.id AND w.org_id = o.id AND o.slug = $1 AND w.slug = $2
-		  AND wm.user_id = u.id AND u.handle = $3`, org, slug, handle)
-	if err != nil {
-		return err
-	}
-	s.InvalidateAccess()
-	if tag.RowsAffected() == 0 {
-		return invalid("not a member", reason("not_member"))
-	}
-	return nil
+	return s.changeAccess(ctx, func(tx pgx.Tx) (string, error) {
+		return memberChanged(tx.QueryRow(ctx, `
+			DELETE FROM workspace_members wm USING workspaces w, orgs o, users u
+			WHERE wm.workspace_id = w.id AND w.org_id = o.id AND o.slug = $1 AND w.slug = $2
+			  AND wm.user_id = u.id AND u.handle = $3
+			RETURNING wm.user_id::text`, org, slug, handle), invalid("not a member", reason("not_member")))
+	})
 }

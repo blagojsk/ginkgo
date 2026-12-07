@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/blagojsk/ginkgo/internal/apperr"
 )
 
@@ -97,18 +99,28 @@ func (s *Store) resolveWorkspace(ctx context.Context, p *Principal, ref string, 
 	return &wsContext{id: id, path: path, personal: true, role: "writer"}, nil
 }
 
+// createPersonalWorkspace returns the id of the user's workspace, creating it
+// if need be. Only a creation is announced; finding it already there means
+// just this process's cache was stale.
 func (s *Store) createPersonalWorkspace(ctx context.Context, userID, slug string) (string, error) {
 	var id string
-	err := s.pool.QueryRow(ctx, `
-		WITH ins AS (INSERT INTO workspaces (owner_user_id, slug) VALUES ($1::uuid, $2)
-		             ON CONFLICT (owner_user_id, slug) WHERE owner_user_id IS NOT NULL DO NOTHING RETURNING id)
-		SELECT id::text FROM ins
-		UNION ALL SELECT id::text FROM workspaces WHERE owner_user_id = $1::uuid AND slug = $2
-		LIMIT 1`, userID, slug).Scan(&id)
-	if isCheckViolation(err) {
-		return "", invalid("workspace names use lowercase letters, digits, '.', '_' and '-'",
-			field("workspace", "malformed"))
-	}
+	err := s.changeAccess(ctx, func(tx pgx.Tx) (string, error) {
+		var created bool
+		err := tx.QueryRow(ctx, `
+			WITH ins AS (INSERT INTO workspaces (owner_user_id, slug) VALUES ($1::uuid, $2)
+			             ON CONFLICT (owner_user_id, slug) WHERE owner_user_id IS NOT NULL DO NOTHING RETURNING id)
+			SELECT id::text, true FROM ins
+			UNION ALL SELECT id::text, false FROM workspaces WHERE owner_user_id = $1::uuid AND slug = $2
+			LIMIT 1`, userID, slug).Scan(&id, &created)
+		if isCheckViolation(err) {
+			return "", invalid("workspace names use lowercase letters, digits, '.', '_' and '-'",
+				field("workspace", "malformed"))
+		}
+		if err != nil || !created {
+			return "", err
+		}
+		return userID, nil
+	})
 	if err != nil {
 		return "", err
 	}

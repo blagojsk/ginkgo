@@ -4,7 +4,7 @@
 // user, or as an org (optionally pinned to one org workspace). Only its
 // SHA-256 is stored, and lookups go by that hash, so the secret itself is
 // never compared. Verified keys are cached for CacheTTL so a request costs no
-// extra round trip; revoking evicts at once.
+// extra round trip; a revocation is announced, so every process evicts at once.
 package auth
 
 import (
@@ -21,13 +21,15 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/blagojsk/ginkgo/internal/apperr"
+	"github.com/blagojsk/ginkgo/internal/db"
 	"github.com/blagojsk/ginkgo/internal/store"
 )
 
 const (
 	keyPrefix = "gk_"
 	keyLen    = len(keyPrefix) + 43
-	// CacheTTL bounds how long a key revoked elsewhere, unannounced, keeps working here.
+	// CacheTTL bounds how long a revoked key keeps working here when the
+	// announcement is missed (this process's listener is down).
 	CacheTTL  = 60 * time.Second
 	maxCached = 10000
 )
@@ -103,6 +105,23 @@ func (a *Auth) Verify(ctx context.Context, key string) (*store.Principal, error)
 	return &p, nil
 }
 
+// keyRevoked prefixes the id of a revoked key, in an announcement on db.Channel.
+const keyRevoked = "key:"
+
+// Invalidate applies an announcement made on db.Channel by any process.
+func (a *Auth) Invalidate(payload string) {
+	if keyID, ok := strings.CutPrefix(payload, keyRevoked); ok {
+		a.evict(keyID)
+	}
+}
+
+// InvalidateAll drops every cached key.
+func (a *Auth) InvalidateAll() {
+	a.mu.Lock()
+	clear(a.cache)
+	a.mu.Unlock()
+}
+
 func (a *Auth) evict(keyID string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -173,14 +192,20 @@ func (a *Auth) create(ctx context.Context, name, sql, ownerArg, ownerLabel, kind
 }
 
 func (a *Auth) RevokeKey(ctx context.Context, id string) error {
-	tag, err := a.pool.Exec(ctx,
-		`UPDATE api_keys SET revoked_at = now() WHERE id::text = $1 AND revoked_at IS NULL`, id)
+	err := pgx.BeginFunc(ctx, a.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx,
+			`UPDATE api_keys SET revoked_at = now() WHERE id::text = $1 AND revoked_at IS NULL`, id)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return apperr.New(apperr.Invalid, "no active key with that id",
+				apperr.Details{"field": "id", "reason": "not_found"})
+		}
+		return db.Notify(ctx, tx, keyRevoked+id)
+	})
 	if err != nil {
 		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return apperr.New(apperr.Invalid, "no active key with that id",
-			apperr.Details{"field": "id", "reason": "not_found"})
 	}
 	a.evict(id)
 	return nil

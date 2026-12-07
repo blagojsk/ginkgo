@@ -135,3 +135,76 @@ func TestServe(t *testing.T) {
 		t.Errorf("admin UI with a token set: %v %v", res, err)
 	}
 }
+
+var keyID = regexp.MustCompile(`\(id ([0-9a-f-]+)\)`)
+
+// eventually fails the test unless ok holds within two seconds.
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if ok() {
+			return
+		}
+	}
+	t.Errorf("%s: not seen within 2s", what)
+}
+
+// TestServeSeesChangesAtOnce: a change made by another process, here the CLI
+// on its own pool, reaches a running server's caches at once rather than
+// after their TTLs.
+func TestServeSeesChangesAtOnce(t *testing.T) {
+	env, ctx := dbEnv(t), context.Background()
+	must := func(args ...string) result {
+		t.Helper()
+		r := run(ctx, env, args...)
+		if r.code != 0 {
+			t.Fatalf("%v: %+v", args, r)
+		}
+		return r
+	}
+	must("migrate")
+	must("org", "create", "acme")
+	must("user", "create", "ana")
+	must("org", "add-member", "acme", "@ana")
+	must("workspace", "create", "acme/payments")
+	must("workspace", "add-member", "acme/payments", "@ana")
+	r := must("key", "create", "@ana", "laptop")
+	id := keyID.FindStringSubmatch(r.stderr)
+	if id == nil {
+		t.Fatalf("key create: %+v", r)
+	}
+	key := strings.TrimSpace(r.stdout)
+	base := serve(t, env)
+	me := func() (int, map[string]any) {
+		req, _ := http.NewRequest("GET", base+"/v1/me", nil)
+		req.Header.Set("Authorization", "Bearer "+key)
+		res, err := http.DefaultClient.Do(req)
+		testdb.Must(t, err)
+		defer res.Body.Close()
+		var body map[string]any
+		json.NewDecoder(res.Body).Decode(&body) //nolint:errcheck // checked through body
+		return res.StatusCode, body
+	}
+	if status, body := me(); status != 200 || body["workspaces"] == nil {
+		t.Fatalf("me: %d %v", status, body)
+	}
+
+	must("workspace", "remove-member", "acme/payments", "@ana")
+	eventually(t, "workspace member removed", func() bool { _, b := me(); return b["workspaces"] == nil })
+	must("org", "remove-member", "acme", "@ana")
+	eventually(t, "org member removed", func() bool { _, b := me(); return b["orgs"] == nil })
+	must("org", "add-member", "acme", "@ana", "admin")
+	eventually(t, "org member added", func() bool {
+		_, b := me()
+		orgs, _ := b["orgs"].(map[string]any)
+		return orgs["acme"] == "admin"
+	})
+	must("workspace", "add-member", "acme/payments", "@ana", "reader")
+	eventually(t, "workspace member added", func() bool {
+		_, b := me()
+		ws, _ := b["workspaces"].(map[string]any)
+		return ws["acme/payments"] == "reader"
+	})
+	must("key", "revoke", id[1])
+	eventually(t, "key revoked", func() bool { status, _ := me(); return status == 401 })
+}
