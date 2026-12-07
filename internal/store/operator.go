@@ -71,7 +71,7 @@ func (s *Store) SharedList(ctx context.Context, f OperatorFilter) ([]*Memory, er
 		args = append(args, terms)
 		n := itoa(len(args))
 		where += " AND m.tsv @@ to_tsquery('english', $" + n + ")"
-		order = "ts_rank_cd(m.tsv, to_tsquery('english', $" + n + "), 32) DESC, m.id DESC"
+		order = "ts_rank(m.tsv, to_tsquery('english', $" + n + "), 32) DESC, m.id DESC"
 	}
 	args = append(args, limit(f.Limit))
 	return s.queryMemories(ctx, `SELECT `+selectCols+fromJoins+` WHERE `+where+` ORDER BY `+order+
