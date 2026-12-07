@@ -13,6 +13,8 @@ description: >-
 It takes the memory `id` and the target `layer`, plus `workspace` for the workspace layers and `org` for `org` outside
 an org workspace.
 
+- The copy is yours: you become its author, and `promoted_from` gives the original's id. Promoting into the layer
+  and workspace the memory is already in is refused (`same_scope`).
 - It copies; the original stays. If both are keyed, the higher layer wins for this user. A `user@workspace` original
   keeps overriding a `workspace` copy, so offer to `forget` it, or to remove its key with `update_memory` and
   `key: ""`. A `user` original is overridden by its `workspace` copy.
@@ -32,10 +34,11 @@ an org workspace.
 
 ## Errors
 
-MCP tools return the server's message, not an HTTP status:
+A failed tool call returns the server's error as text: on current servers the JSON
+`{"error": {"code", "message", "details"}}`, on older ones the message alone. The messages are the same on both:
 
-- "memory not found": the caller can't read it, or it doesn't exist; the server doesn't say which. Another user's
-  personal memories always look like this.
-- "you can read this memory but not change it": e.g. the caller has the `reader` role in the workspace, isn't an
-  owner or admin of the org, or is a pinned org key and the memory is in the org layer. Suggest asking someone with
-  write access, or a personal override.
+- code `not_found`, "memory not found": the caller can't read it, or it doesn't exist; the server doesn't say which.
+  Another user's personal memories always look like this.
+- code `forbidden`, "you can read this memory but not change it": e.g. the caller has the `reader` role in the
+  workspace, isn't an owner or admin of the org, or is a pinned org key and the memory is in the org layer. Suggest
+  asking someone with write access, or a personal override.

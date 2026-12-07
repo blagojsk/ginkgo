@@ -20,11 +20,15 @@ personal preference stated as "remember", go ahead and say which layer you used.
 | A fact the whole project team should share | `workspace` | members with the `writer` role, and org keys pinned to it |
 | A rule for the whole organization | `org` | org owners and admins, and org keys not pinned to a workspace |
 
+If `whoami` is available, offer only layers in its `writable_layers`. For `org` outside an org workspace, offer the
+slugs in its `writable_orgs`.
+
 If the user hesitates between a personal and a shared layer, suggest the personal one: it can be promoted later, and
 every member reads a shared memory. Always confirm before writing `workspace` or `org`.
 
 `workspace` and `user@workspace` need a workspace (see the `using-memory` skill). For `org` outside an org workspace,
-for example from a `~/name` workspace or when the user belongs to several orgs, pass the org's slug as `org`.
+for example from a `~/name` workspace or when the user belongs to several orgs, pass the chosen slug from
+`writable_orgs` as `org`.
 
 ## Write a good memory
 
@@ -45,11 +49,14 @@ for example from a `~/name` workspace or when the user belongs to several orgs, 
   author. A scope is one layer of one workspace for `workspace` and `user@workspace`, but the whole of `user` (all
   workspaces) and the whole of an `org`.
 - Before a keyed write, `recall` with `key` and `layers: [<target layer>]`, so that a higher layer can't hide the
-  memory you'd replace. If one exists, show it and confirm with the user.
+  memory you'd replace. If one exists, show it and confirm with the user. Current servers also return `"replaced":
+  true` when a keyed write replaced a memory; tell the user when that happens.
 
 ## Errors
 
-MCP tools return the server's message, not an HTTP status:
+A failed tool call returns the server's error as text: on current servers the JSON
+`{"error": {"code", "message", "details"}}`, on older ones the message alone. Go by `code` (and `details.reason`)
+where present; the messages are the same on both:
 
 - "read-only member of …", "only org owners and admins can write the org layer", "org keys have no personal layer":
   the caller can't write that layer. Suggest a personal layer instead.

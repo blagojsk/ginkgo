@@ -49,18 +49,12 @@ access, search or precedence.
 mkdir -p logs && make check > logs/check.log 2>&1
 ```
 
-`make check` is `quick` (gofmt, vet, staticcheck, line lengths) then `heavy` (build, govulncheck, `go test -race`
-against a throwaway tmpfs Postgres removed with its volume). `make quick` alone while working; `make test` and
-`make bench` reuse a long-lived local Postgres on port 55432.
+`make check` is `quick` (gofmt, vet, staticcheck, line lengths) then `heavy` (build, govulncheck, and `make cover`:
+`go test -race` against a throwaway tmpfs Postgres removed with its volume, failing if any statement was never run).
+`make quick` alone while working; `make test` and `make bench` reuse a long-lived local Postgres on port 55432.
 
 ## Not yet done (2026-12-07)
 
-- `serve` migrates on start, and the migration ledger stores no checksum: move migrations to `ginkgod migrate` only,
-  run by the deploy, and refuse a changed applied file.
-- The version is a `-X`-style variable defaulting to `dev`: stamp it from VCS build info and answer it on `/version`,
-  which the deploy checks.
-- Releases are built on the operator's machine by `deploy/deploy.sh`: build them from a version tag instead, with
-  `SHA256SUMS`, and have the host fetch and verify a published release.
-- Error bodies carry English sentences: return a stable code plus details, and let clients own the text.
+- `.github/workflows/release.yml` builds a release from a `v*` tag on `main`, with `SHA256SUMS`, but
+  `deploy/deploy.sh` still builds on the operator's machine: have the host fetch and verify a published release.
 - `.github/workflows/ci.yml` runs the tests on GitHub; the local gate is the one that counts.
-- No coverage floor yet.

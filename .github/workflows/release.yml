@@ -1,0 +1,70 @@
+name: release
+
+# Builds a release from a version tag. The tests are not run here: the local gate (make check) is the one that counts,
+# and a tag is only accepted once its commit is on main.
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release and upload its assets
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The whole history and every tag: Go stamps the module version from the tag, and main is needed below.
+          fetch-depth: 0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Refuse a tag that is not on main
+        run: |
+          commit="$(git rev-parse "$TAG^{commit}")"
+          if ! git merge-base --is-ancestor "$commit" origin/main; then
+            echo "::error::$TAG points at $commit, which is not on main"
+            exit 1
+          fi
+          test "$(git rev-parse HEAD)" = "$commit"
+          echo "COMMIT=$commit" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: |
+          mkdir -p "$RUNNER_TEMP/dist"
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
+              go build -trimpath -ldflags '-s -w' -o "$RUNNER_TEMP/dist/ginkgod-linux-$arch" ./cmd/ginkgod
+          done
+
+      - name: Verify the stamped build info
+        run: |
+          for bin in "$RUNNER_TEMP"/dist/ginkgod-*; do
+            info="$(go version -m "$bin")"
+            echo "$info"
+            grep -qxF $'\tbuild\tvcs.revision='"$COMMIT" <<< "$info" ||
+              { echo "::error::$bin: wrong revision"; exit 1; }
+            grep -qxF $'\tbuild\tvcs.modified=false' <<< "$info" || { echo "::error::$bin: dirty tree"; exit 1; }
+            awk -F'\t' -v tag="$TAG" '$2 == "mod" && $3 == "github.com/blagojsk/ginkgo" && $4 == tag { ok = 1 }
+              END { exit !ok }' <<< "$info" || { echo "::error::$bin: module version is not $TAG"; exit 1; }
+          done
+
+      - name: Checksums
+        working-directory: ${{ runner.temp }}/dist
+        run: |
+          sha256sum ginkgod-* > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/dist"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --generate-notes \
+            ginkgod-linux-amd64 ginkgod-linux-arm64 SHA256SUMS

@@ -1,7 +1,8 @@
 package store
 
 // Directory: orgs, users, memberships and workspaces. Used by the CLI and
-// the operator UI. Every change invalidates the access cache.
+// the operator UI. Every membership change is announced, so every process
+// drops the member's cached access at once.
 
 import (
 	"context"
@@ -10,9 +11,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-)
 
-var ErrConflict = errors.New("already exists")
+	"github.com/blagojsk/ginkgo/internal/apperr"
+)
 
 type Org struct {
 	ID         string    `json:"id"`
@@ -69,76 +70,71 @@ func slugOK(s string) bool {
 	return true
 }
 
+// dirErr reports a constraint violation on a new org, user or workspace.
 func dirErr(err error, what string) error {
 	switch {
-	case err == nil:
-		return nil
 	case isUniqueViolation(err):
-		return conflictError(what + " already exists")
+		return apperr.New(apperr.Conflict, what+" already exists", apperr.Details{"resource": what})
 	case isCheckViolation(err):
-		return invalid("invalid " + what + " name: use lowercase letters, digits and '-'")
-	case errors.Is(err, pgx.ErrNoRows):
-		return invalid(what + " not found")
+		return invalid("invalid "+what+" name: use lowercase letters, digits and '-'", field(what, "malformed"))
 	}
 	return err
 }
 
-type conflictError string
-
-func (e conflictError) Error() string { return string(e) }
-func (e conflictError) Unwrap() error { return ErrConflict }
-
 func (s *Store) CreateOrg(ctx context.Context, slug, name string) (*Org, error) {
 	slug = strings.ToLower(strings.TrimSpace(slug))
 	if !slugOK(slug) {
-		return nil, invalid("org slug: lowercase letters, digits and '-', up to 63 characters")
+		return nil, invalid("org slug: lowercase letters, digits and '-', up to 63 characters",
+			field("slug", "malformed"))
 	}
-	var o Org
-	err := s.pool.QueryRow(ctx, `INSERT INTO orgs (slug, name) VALUES ($1, $2) RETURNING id::text, slug, name, created_at`,
-		slug, strings.TrimSpace(name)).Scan(&o.ID, &o.Slug, &o.Name, &o.CreatedAt)
-	return &o, dirErr(err, "org")
+	o := Org{Slug: slug, Name: strings.TrimSpace(name)}
+	err := s.pool.QueryRow(ctx, `INSERT INTO orgs (slug, name) VALUES ($1, $2) RETURNING id::text, created_at`,
+		o.Slug, o.Name).Scan(&o.ID, &o.CreatedAt)
+	if err != nil {
+		return nil, dirErr(err, "org")
+	}
+	return &o, nil
 }
 
 func (s *Store) CreateUser(ctx context.Context, handle, name string) (*User, error) {
 	handle = strings.ToLower(strings.TrimSpace(handle))
 	if !slugOK(handle) {
-		return nil, invalid("user handle: lowercase letters, digits and '-', up to 63 characters")
+		return nil, invalid("user handle: lowercase letters, digits and '-', up to 63 characters",
+			field("handle", "malformed"))
 	}
-	u := User{Orgs: []string{}}
-	err := s.pool.QueryRow(ctx, `INSERT INTO users (handle, name) VALUES ($1, $2) RETURNING id::text, handle, name, created_at`,
-		handle, strings.TrimSpace(name)).Scan(&u.ID, &u.Handle, &u.Name, &u.CreatedAt)
-	return &u, dirErr(err, "user")
+	u := User{Handle: handle, Name: strings.TrimSpace(name), Orgs: []string{}}
+	err := s.pool.QueryRow(ctx, `INSERT INTO users (handle, name) VALUES ($1, $2) RETURNING id::text, created_at`,
+		u.Handle, u.Name).Scan(&u.ID, &u.CreatedAt)
+	if err != nil {
+		return nil, dirErr(err, "user")
+	}
+	return &u, nil
 }
 
 func (s *Store) ListOrgs(ctx context.Context) ([]Org, error) {
-	rows, err := s.pool.Query(ctx, `
+	return collect(ctx, s.pool, func(r pgx.CollectableRow) (Org, error) {
+		var o Org
+		return o, r.Scan(&o.ID, &o.Slug, &o.Name, &o.CreatedAt, &o.Members, &o.Workspaces)
+	}, `
 		SELECT o.id::text, o.slug, o.name, o.created_at,
 		       (SELECT count(*) FROM org_members m WHERE m.org_id = o.id),
 		       (SELECT count(*) FROM workspaces w WHERE w.org_id = o.id)
 		FROM orgs o ORDER BY o.slug`)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Org, error) {
-		var o Org
-		return o, r.Scan(&o.ID, &o.Slug, &o.Name, &o.CreatedAt, &o.Members, &o.Workspaces)
-	})
 }
 
 func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT u.id::text, u.handle, u.name, u.created_at,
-		       coalesce((SELECT array_agg(o.slug ORDER BY o.slug) FROM org_members m JOIN orgs o ON o.id = m.org_id WHERE m.user_id = u.id), '{}'),
-		       (SELECT count(*) FROM memories x JOIN scopes s ON s.id = x.scope_id WHERE s.kind = 'user' AND s.user_id = u.id),
-		       (SELECT count(*) FROM memories x JOIN scopes s ON s.id = x.scope_id WHERE s.kind = 'user_workspace' AND s.user_id = u.id)
-		FROM users u ORDER BY u.handle`)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (User, error) {
+	return collect(ctx, s.pool, func(r pgx.CollectableRow) (User, error) {
 		var u User
 		return u, r.Scan(&u.ID, &u.Handle, &u.Name, &u.CreatedAt, &u.Orgs, &u.UserMemories, &u.UserWorkspaceMemories)
-	})
+	}, `
+		SELECT u.id::text, u.handle, u.name, u.created_at,
+		       coalesce((SELECT array_agg(o.slug ORDER BY o.slug)
+		                 FROM org_members m JOIN orgs o ON o.id = m.org_id WHERE m.user_id = u.id), '{}'),
+		       (SELECT count(*) FROM memories x JOIN scopes s ON s.id = x.scope_id
+		        WHERE s.kind = 'user' AND s.user_id = u.id),
+		       (SELECT count(*) FROM memories x JOIN scopes s ON s.id = x.scope_id
+		        WHERE s.kind = 'user_workspace' AND s.user_id = u.id)
+		FROM users u ORDER BY u.handle`)
 }
 
 func (s *Store) GetOrg(ctx context.Context, slug string) (*OrgDetail, error) {
@@ -146,30 +142,39 @@ func (s *Store) GetOrg(ctx context.Context, slug string) (*OrgDetail, error) {
 	err := s.pool.QueryRow(ctx, `
 		SELECT o.id::text, o.slug, o.name, o.created_at,
 		  (SELECT count(*) FROM memories x JOIN scopes s ON s.id = x.scope_id WHERE s.kind = 'org' AND s.org_id = o.id),
-		  (SELECT count(*) FROM memories x JOIN scopes s ON s.id = x.scope_id WHERE s.kind = 'workspace' AND s.org_id = o.id)
+		  (SELECT count(*) FROM memories x JOIN scopes s ON s.id = x.scope_id
+		   WHERE s.kind = 'workspace' AND s.org_id = o.id)
 		FROM orgs o WHERE o.slug = $1`, slug).Scan(&d.ID, &d.Slug, &d.Name, &d.CreatedAt, &d.OrgMemCnt, &d.WorkMemCnt)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
+		return nil, notFound("org")
 	}
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.pool.Query(ctx, `
+	d.People, err = collect(ctx, s.pool, func(r pgx.CollectableRow) (Member, error) {
+		var m Member
+		return m, r.Scan(&m.UserID, &m.Handle, &m.Name, &m.Role)
+	}, `
 		SELECT u.id::text, u.handle, u.name, m.role FROM org_members m JOIN users u ON u.id = m.user_id
 		WHERE m.org_id = $1::uuid ORDER BY u.handle`, d.ID)
 	if err != nil {
 		return nil, err
 	}
-	d.People, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (Member, error) {
-		var m Member
-		return m, r.Scan(&m.UserID, &m.Handle, &m.Name, &m.Role)
-	})
-	if err != nil {
-		return nil, err
-	}
 	d.Members = int64(len(d.People))
 
-	rows, err = s.pool.Query(ctx, `
+	type row struct {
+		ws     Workspace
+		member *Member
+	}
+	rows, err := collect(ctx, s.pool, func(r pgx.CollectableRow) (row, error) {
+		var x row
+		var uid, handle, uname, role *string
+		err := r.Scan(&x.ws.ID, &x.ws.Slug, &x.ws.Name, &uid, &handle, &uname, &role)
+		if uid != nil {
+			x.member = &Member{UserID: *uid, Handle: *handle, Name: *uname, Role: *role}
+		}
+		return x, err
+	}, `
 		SELECT w.id::text, w.slug, w.name, u.id::text, u.handle, u.name, wm.role
 		FROM workspaces w
 		LEFT JOIN workspace_members wm ON wm.workspace_id = w.id
@@ -178,24 +183,19 @@ func (s *Store) GetOrg(ctx context.Context, slug string) (*OrgDetail, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	d.Spaces = []Workspace{}
-	for rows.Next() {
-		var id, wslug, wname string
-		var uid, handle, uname, role *string
-		if err := rows.Scan(&id, &wslug, &wname, &uid, &handle, &uname, &role); err != nil {
-			return nil, err
+	for _, x := range rows {
+		if n := len(d.Spaces); n == 0 || d.Spaces[n-1].ID != x.ws.ID {
+			x.ws.Path, x.ws.Members = d.Slug+"/"+x.ws.Slug, []Member{}
+			d.Spaces = append(d.Spaces, x.ws)
 		}
-		if n := len(d.Spaces); n == 0 || d.Spaces[n-1].ID != id {
-			d.Spaces = append(d.Spaces, Workspace{ID: id, Slug: wslug, Name: wname, Path: d.Slug + "/" + wslug, Members: []Member{}})
-		}
-		if uid != nil {
+		if x.member != nil {
 			ws := &d.Spaces[len(d.Spaces)-1]
-			ws.Members = append(ws.Members, Member{UserID: *uid, Handle: *handle, Name: *uname, Role: *role})
+			ws.Members = append(ws.Members, *x.member)
 		}
 	}
 	d.Workspaces = int64(len(d.Spaces))
-	return &d, rows.Err()
+	return &d, nil
 }
 
 func (s *Store) SetOrgMember(ctx context.Context, org, handle, role string) error {
@@ -203,44 +203,49 @@ func (s *Store) SetOrgMember(ctx context.Context, org, handle, role string) erro
 		role = "member"
 	}
 	if role != "owner" && role != "admin" && role != "member" {
-		return invalid("org role must be owner, admin or member")
+		return invalid("org role must be owner, admin or member", field("role", "unknown"))
 	}
-	tag, err := s.pool.Exec(ctx, `
-		INSERT INTO org_members (org_id, user_id, role)
-		SELECT o.id, u.id, $3 FROM orgs o, users u WHERE o.slug = $1 AND u.handle = $2
-		ON CONFLICT (org_id, user_id) DO UPDATE SET role = EXCLUDED.role`, org, handle, role)
-	if err == nil && tag.RowsAffected() == 0 {
-		return invalid("no such org or user")
+	return s.changeAccess(ctx, func(tx pgx.Tx) (string, error) {
+		return memberChanged(tx.QueryRow(ctx, `
+			INSERT INTO org_members (org_id, user_id, role)
+			SELECT o.id, u.id, $3 FROM orgs o, users u WHERE o.slug = $1 AND u.handle = $2
+			ON CONFLICT (org_id, user_id) DO UPDATE SET role = EXCLUDED.role
+			RETURNING user_id::text`, org, handle, role), invalid("no such org or user", reason("not_found")))
+	})
+}
+
+// memberChanged scans the id of the member a write changed, or returns none
+// when it changed nothing.
+func memberChanged(row pgx.Row, none error) (string, error) {
+	var userID string
+	err := row.Scan(&userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", none
 	}
-	s.InvalidateAccess()
-	return err
+	return userID, err
 }
 
 // RemoveOrgMember also removes the user from the org's workspaces. Their
 // personal memories in those workspaces stay theirs but become unreachable.
 func (s *Store) RemoveOrgMember(ctx context.Context, org, handle string) error {
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	return s.changeAccess(ctx, func(tx pgx.Tx) (string, error) {
 		if _, err := tx.Exec(ctx, `
 			DELETE FROM workspace_members wm USING workspaces w, orgs o, users u
-			WHERE wm.workspace_id = w.id AND w.org_id = o.id AND o.slug = $1 AND wm.user_id = u.id AND u.handle = $2`, org, handle); err != nil {
-			return err
+			WHERE wm.workspace_id = w.id AND w.org_id = o.id AND o.slug = $1
+			  AND wm.user_id = u.id AND u.handle = $2`, org, handle); err != nil {
+			return "", err
 		}
-		tag, err := tx.Exec(ctx, `
+		return memberChanged(tx.QueryRow(ctx, `
 			DELETE FROM org_members m USING orgs o, users u
-			WHERE m.org_id = o.id AND o.slug = $1 AND m.user_id = u.id AND u.handle = $2`, org, handle)
-		if err == nil && tag.RowsAffected() == 0 {
-			return invalid("not a member")
-		}
-		return err
+			WHERE m.org_id = o.id AND o.slug = $1 AND m.user_id = u.id AND u.handle = $2
+			RETURNING m.user_id::text`, org, handle), invalid("not a member", reason("not_member")))
 	})
-	s.InvalidateAccess()
-	return err
 }
 
 func splitPath(path string) (org, slug string, err error) {
 	org, slug, ok := strings.Cut(strings.ToLower(strings.TrimSpace(path)), "/")
 	if !ok || org == "" || slug == "" || org == "~" {
-		return "", "", invalid("org workspace must look like 'org/workspace'")
+		return "", "", invalid("org workspace must look like 'org/workspace'", field("workspace", "malformed"))
 	}
 	return org, slug, nil
 }
@@ -251,12 +256,15 @@ func (s *Store) CreateWorkspace(ctx context.Context, path, name string) (*Worksp
 		return nil, err
 	}
 	w := Workspace{Path: org + "/" + slug, Slug: slug, Name: strings.TrimSpace(name), Members: []Member{}}
-	err = s.pool.QueryRow(ctx, `INSERT INTO workspaces (org_id, slug, name) SELECT id, $2, $3 FROM orgs WHERE slug = $1 RETURNING id::text`,
-		org, slug, w.Name).Scan(&w.ID)
+	err = s.pool.QueryRow(ctx, `INSERT INTO workspaces (org_id, slug, name) SELECT id, $2, $3 FROM orgs WHERE slug = $1
+		RETURNING id::text`, org, slug, w.Name).Scan(&w.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, invalid("no such org")
+		return nil, invalid("no such org", field("org", "not_found"))
 	}
-	return &w, dirErr(err, "workspace")
+	if err != nil {
+		return nil, dirErr(err, "workspace")
+	}
+	return &w, nil
 }
 
 // SetWorkspaceMember adds an org member to an org workspace.
@@ -265,25 +273,24 @@ func (s *Store) SetWorkspaceMember(ctx context.Context, path, handle, role strin
 		role = "writer"
 	}
 	if role != "writer" && role != "reader" {
-		return invalid("workspace role must be writer or reader")
+		return invalid("workspace role must be writer or reader", field("role", "unknown"))
 	}
 	org, slug, err := splitPath(path)
 	if err != nil {
 		return err
 	}
-	tag, err := s.pool.Exec(ctx, `
-		INSERT INTO workspace_members (workspace_id, user_id, role)
-		SELECT w.id, u.id, $4 FROM workspaces w
-		JOIN orgs o ON o.id = w.org_id
-		JOIN users u ON u.handle = $3
-		JOIN org_members m ON m.org_id = o.id AND m.user_id = u.id
-		WHERE o.slug = $1 AND w.slug = $2
-		ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = EXCLUDED.role`, org, slug, handle, role)
-	if err == nil && tag.RowsAffected() == 0 {
-		return invalid("no such workspace, or the user is not a member of the org")
-	}
-	s.InvalidateAccess()
-	return err
+	return s.changeAccess(ctx, func(tx pgx.Tx) (string, error) {
+		return memberChanged(tx.QueryRow(ctx, `
+			INSERT INTO workspace_members (workspace_id, user_id, role)
+			SELECT w.id, u.id, $4 FROM workspaces w
+			JOIN orgs o ON o.id = w.org_id
+			JOIN users u ON u.handle = $3
+			JOIN org_members m ON m.org_id = o.id AND m.user_id = u.id
+			WHERE o.slug = $1 AND w.slug = $2
+			ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = EXCLUDED.role
+			RETURNING user_id::text`, org, slug, handle, role),
+			invalid("no such workspace, or the user is not a member of the org", reason("not_found")))
+	})
 }
 
 func (s *Store) RemoveWorkspaceMember(ctx context.Context, path, handle string) error {
@@ -291,39 +298,11 @@ func (s *Store) RemoveWorkspaceMember(ctx context.Context, path, handle string) 
 	if err != nil {
 		return err
 	}
-	tag, err := s.pool.Exec(ctx, `
-		DELETE FROM workspace_members wm USING workspaces w, orgs o, users u
-		WHERE wm.workspace_id = w.id AND w.org_id = o.id AND o.slug = $1 AND w.slug = $2
-		  AND wm.user_id = u.id AND u.handle = $3`, org, slug, handle)
-	if err == nil && tag.RowsAffected() == 0 {
-		return invalid("not a member")
-	}
-	s.InvalidateAccess()
-	return err
-}
-
-// MeInfo describes a principal and what it can reach, for GET /v1/me.
-type MeInfo struct {
-	*Principal
-	Orgs       map[string]string `json:"orgs,omitempty"`       // slug → role
-	Workspaces map[string]string `json:"workspaces,omitempty"` // path → role
-}
-
-func (s *Store) Me(ctx context.Context, p *Principal) (*MeInfo, error) {
-	me := &MeInfo{Principal: p}
-	if !p.isUser() {
-		return me, nil
-	}
-	mb, err := s.membership(ctx, p.UserID)
-	if err != nil {
-		return nil, err
-	}
-	me.Orgs, me.Workspaces = map[string]string{}, map[string]string{}
-	for _, o := range mb.orgs {
-		me.Orgs[o.slug] = o.role
-	}
-	for _, w := range mb.ws {
-		me.Workspaces[w.path()] = w.role
-	}
-	return me, nil
+	return s.changeAccess(ctx, func(tx pgx.Tx) (string, error) {
+		return memberChanged(tx.QueryRow(ctx, `
+			DELETE FROM workspace_members wm USING workspaces w, orgs o, users u
+			WHERE wm.workspace_id = w.id AND w.org_id = o.id AND o.slug = $1 AND w.slug = $2
+			  AND wm.user_id = u.id AND u.handle = $3
+			RETURNING wm.user_id::text`, org, slug, handle), invalid("not a member", reason("not_member")))
+	})
 }
