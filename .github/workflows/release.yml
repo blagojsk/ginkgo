@@ -6,20 +6,21 @@ on:
   push:
     tags: ["v*"]
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
   release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release and upload its assets
     env:
       TAG: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # The whole history and every tag: Go stamps the module version from the tag, and main is needed below.
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
           cache: false
@@ -50,8 +51,8 @@ jobs:
             grep -qxF $'\tbuild\tvcs.revision='"$COMMIT" <<< "$info" ||
               { echo "::error::$bin: wrong revision"; exit 1; }
             grep -qxF $'\tbuild\tvcs.modified=false' <<< "$info" || { echo "::error::$bin: dirty tree"; exit 1; }
-            grep -qE $'^\tmod\tgithub.com/blagojsk/ginkgo\t'"$TAG"'(\t|$)' <<< "$info" ||
-              { echo "::error::$bin: module version is not $TAG"; exit 1; }
+            awk -F'\t' -v tag="$TAG" '$2 == "mod" && $3 == "github.com/blagojsk/ginkgo" && $4 == tag { ok = 1 }
+              END { exit !ok }' <<< "$info" || { echo "::error::$bin: module version is not $TAG"; exit 1; }
           done
 
       - name: Checksums
