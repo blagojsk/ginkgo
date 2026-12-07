@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -114,6 +115,53 @@ func TestErrorBodies(t *testing.T) {
 	}
 }
 
+// TestMCPErrorDetails: a refused tool call carries the same code and details
+// as the HTTP API gives for the same refusal.
+func TestMCPErrorDetails(t *testing.T) {
+	e, _ := setup(t)
+	w := build(t, e)
+	readOnly := apperr.Details{"reason": "read_only", "workspace": "acme/payments"}
+	for _, c := range []struct {
+		name, key, tool string
+		args            map[string]any
+		code            apperr.Code
+		details         apperr.Details
+	}{
+		{"unknown memory", w.ana, "get_memory", map[string]any{"id": "0190d0f0-0000-7000-8000-000000000000"},
+			apperr.NotFound, apperr.Details{"resource": "memory"}},
+		{"no layer", w.ana, "remember", map[string]any{"content": "x", "layer": ""},
+			apperr.Invalid, apperr.Details{"field": "layer", "reason": "required"}},
+		{"unknown layer", w.ana, "remember", map[string]any{"content": "x", "layer": "team"},
+			apperr.Invalid, apperr.Details{"field": "layer", "reason": "unknown", "value": "team"}},
+		{"reader writes workspace", w.cat, "remember",
+			map[string]any{"content": "x", "layer": "workspace", "workspace": "acme/payments"},
+			apperr.Forbidden, readOnly},
+		{"reader edits", w.cat, "update_memory", map[string]any{"id": w.payWS.ID, "content": "x"},
+			apperr.Forbidden, apperr.Details{"reason": "read_only"}},
+		{"not a member", w.cat, "recall", map[string]any{"workspace": "acme/web"},
+			apperr.Forbidden, apperr.Details{"reason": "not_member", "workspace": "acme/web"}},
+		{"promote into its own scope", w.ana, "promote_memory",
+			map[string]any{"id": w.payWS.ID, "layer": "workspace", "workspace": "acme/payments"},
+			apperr.Invalid, apperr.Details{"field": "layer", "reason": "same_scope"}},
+	} {
+		res, err := mcpSession(t, e, c.key, "").CallTool(context.Background(),
+			&mcp.CallToolParams{Name: c.tool, Arguments: c.args})
+		if err != nil || !res.IsError {
+			t.Errorf("%s: %v %+v", c.name, err, res)
+			continue
+		}
+		var b errorBody
+		if err := json.Unmarshal([]byte(res.Content[0].(*mcp.TextContent).Text), &b); err != nil || b.Error == nil ||
+			b.Error.Code != c.code {
+			t.Errorf("%s: %v %+v", c.name, err, res.Content[0])
+			continue
+		}
+		if got, want := mustJSON(t, b.Error.Details), mustJSON(t, c.details); !bytes.Equal(got, want) {
+			t.Errorf("%s: details %s, want %s", c.name, got, want)
+		}
+	}
+}
+
 // TestInternalErrorsAreHidden: a failing database surfaces as a bare
 // "internal" error over HTTP and MCP, and the cause goes to the log only.
 func TestInternalErrorsAreHidden(t *testing.T) {
@@ -140,8 +188,17 @@ func TestInternalErrorsAreHidden(t *testing.T) {
 	if strings.Count(logged.String(), "closed pool") < 2 {
 		t.Errorf("log: %s", logged.String())
 	}
-	if strings.Contains(string(mustJSON(t, b)), "closed") {
-		t.Error("the cause leaked to the client")
+	req, _ := http.NewRequest("GET", srv.URL+"/v1/memories/"+w.org.ID, nil)
+	req.Header.Set("Authorization", "Bearer "+w.ana)
+	res2, err := http.DefaultClient.Do(req)
+	testdb.Must(t, err)
+	body, err := io.ReadAll(res2.Body)
+	res2.Body.Close()
+	testdb.Must(t, err)
+	for _, text := range []string{string(body), res.Content[0].(*mcp.TextContent).Text} {
+		if text = strings.TrimSpace(text); text != `{"error":{"code":"internal","message":"internal error"}}` {
+			t.Errorf("the client got %s", text)
+		}
 	}
 }
 
