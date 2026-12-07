@@ -1,14 +1,15 @@
 ---
 name: remembering
 description: >-
-  Store a fact in ginkgo long-term memory in the right layer. Use when the user states a lasting preference, makes a
-  decision, settles a convention, learns a lesson the hard way, or says "remember", "note that" or "from now on".
+  Store a fact in ginkgo long-term memory in the right layer. Use when the user asks to remember something ("remember",
+  "note that", "from now on"), or states a lasting preference, decision or lesson that is worth offering to save.
 ---
 
 # Remembering with ginkgo
 
-`remember` always takes an explicit `layer`; the server has no default, and neither should you. If the right layer
-isn't clear from the table below, ask the user.
+`remember` always takes an explicit `layer`, and the server has no default. Don't pick one silently: propose the layer
+from the table below, and write once the user agrees. When the user has already named the layer, or it's their own
+personal preference stated as "remember", go ahead and say which layer you used.
 
 ## Pick the layer
 
@@ -16,11 +17,14 @@ isn't clear from the table below, ask the user.
 |---|---|---|
 | The user's own habit or preference, in every project | `user` | the user (not org keys) |
 | The user's own note about this project | `user@workspace` | the user; the only layer in a `~/name` workspace |
-| A fact the whole project team should share | `workspace` | workspace members with the `writer` role |
+| A fact the whole project team should share | `workspace` | members with the `writer` role, and org keys pinned to it |
 | A rule for the whole organization | `org` | org owners and admins, and org keys not pinned to a workspace |
 
-When unsure between a personal and a shared layer, choose the personal one: it can be promoted later, and a shared
-memory is read by everyone. `workspace` and `user@workspace` need a workspace (see the `using-memory` skill).
+If the user hesitates between a personal and a shared layer, suggest the personal one: it can be promoted later, and
+every member reads a shared memory. Always confirm before writing `workspace` or `org`.
+
+`workspace` and `user@workspace` need a workspace (see the `using-memory` skill). For `org` outside an org workspace,
+for example from a `~/name` workspace or when the user belongs to several orgs, pass the org's slug as `org`.
 
 ## Write a good memory
 
@@ -37,13 +41,18 @@ memory is read by everyone. `workspace` and `user@workspace` need a workspace (s
   `code-style.indent`, `deploy.branch`, `review.required-approvals`.
 - The same key in a more specific layer overrides less specific ones. The user's `user@workspace` note can override
   the team's `workspace` value, and that can override the `org` default.
-- Remembering a key that already exists in the same layer and workspace **replaces** that memory. Before a keyed
-  write, `recall` with that `key` and `include_shadowed: true`. If a memory would be replaced, show it and confirm
-  with the user.
+- A keyed write **replaces** any memory with that key in the same scope, including its content, tags, metadata and
+  author. A scope is one layer of one workspace for `workspace` and `user@workspace`, but the whole of `user` (all
+  workspaces) and the whole of an `org`.
+- Before a keyed write, `recall` with `key` and `layers: [<target layer>]`, so that a higher layer can't hide the
+  memory you'd replace. If one exists, show it and confirm with the user.
 
 ## Errors
 
-- 403: the caller can't write that layer, e.g. a reader in the workspace or a non-admin in `org`. Suggest a personal
-  layer instead.
-- "needs a workspace": resolve the workspace first.
-- "personal workspaces have no shared layer": in a `~/name` workspace, use `user@workspace`.
+MCP tools return the server's message, not an HTTP status:
+
+- "read-only member of …", "only org owners and admins can write the org layer", "org keys have no personal layer":
+  the caller can't write that layer. Suggest a personal layer instead.
+- "layer workspace needs a workspace", "layer user@workspace needs a workspace": resolve the workspace first.
+- "personal workspaces have no shared layer; use user@workspace": in a `~/name` workspace, use `user@workspace`.
+- "layer org needs an org workspace context or an org you belong to": pass `org`.

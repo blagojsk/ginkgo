@@ -1,5 +1,6 @@
 {
   "name": "ginkgo",
+  "description": "Long-term memory for AI agents: the ginkgo plugin.",
   "owner": {
     "name": "The ginkgo authors"
   },

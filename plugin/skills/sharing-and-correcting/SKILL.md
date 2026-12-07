@@ -10,15 +10,16 @@ description: >-
 ## Share: promote
 
 `promote_memory` copies a memory into another layer the caller may write, e.g. from `user@workspace` to `workspace`.
-Promoting needs the target `layer`, and a `workspace` for the workspace layers.
+It takes the memory `id` and the target `layer`, plus `workspace` for the workspace layers and `org` for `org` outside
+an org workspace.
 
-- It copies; the original stays. If the original has a `key`, it is more specific than the shared copy and keeps
-  overriding it for this user. After promoting, offer to `forget` the original, or to remove its key with
-  `update_memory` and `key: ""`.
-- A keyed promote replaces a memory with the same key that already exists in the target layer. Recall that key first
-  and confirm with the user.
-- Shared memories are read by every member. Reread the content before promoting: no secrets, nothing personal, and
-  no wording that only makes sense to one person.
+- It copies; the original stays. If both are keyed, the higher layer wins for this user. A `user@workspace` original
+  keeps overriding a `workspace` copy, so offer to `forget` it, or to remove its key with `update_memory` and
+  `key: ""`. A `user` original is overridden by its `workspace` copy.
+- A keyed promote replaces a memory with the same key in the target scope. First `recall` with that `key` and
+  `layers: [<target layer>]`: without the filter, the higher original hides it. If one exists, show it and confirm.
+- Every member reads a shared memory. Reread the content before promoting: no secrets, nothing personal, and no
+  wording that only makes sense to one person. Confirm with the user before promoting.
 
 ## Correct: update or forget
 
@@ -31,6 +32,10 @@ Promoting needs the target `layer`, and a `workspace` for the workspace layers.
 
 ## Errors
 
-- 404: the caller can't read that memory, or it doesn't exist. They look the same on purpose.
-- 403: the caller can read it but not change it, e.g. it belongs to another user's layer, or the caller has the
-  `reader` role. Suggest asking someone with write access, or a personal override.
+MCP tools return the server's message, not an HTTP status:
+
+- "memory not found": the caller can't read it, or it doesn't exist; the server doesn't say which. Another user's
+  personal memories always look like this.
+- "you can read this memory but not change it": e.g. the caller has the `reader` role in the workspace, isn't an
+  owner or admin of the org, or is a pinned org key and the memory is in the org layer. Suggest asking someone with
+  write access, or a personal override.
