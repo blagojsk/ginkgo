@@ -40,6 +40,8 @@ access, search or precedence.
 
 - Integration tests run against a real PostgreSQL 18; no mocks of the store. New behaviour comes with a test that fails
   without it.
+- The admin UI stays plain JavaScript with no build step. Its tests (`test/ui`, `make ui-test`) use Node's own test
+  runner over a fake DOM that throws on any HTML-parsing sink; no npm packages.
 - `-count=1` is what makes a run evidence; a cached `ok` is not.
 - Tests skip without `GINKGO_TEST_DATABASE_URL`, so a run that printed no failures but set no database proved nothing.
 
