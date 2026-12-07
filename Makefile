@@ -62,7 +62,7 @@ bench: db
 db:
 	@docker inspect ginkgo-pg >/dev/null 2>&1 || docker run -d --rm --name ginkgo-pg \
 		-e POSTGRES_PASSWORD=ginkgo -e POSTGRES_DB=ginkgo -p 55432:5432 postgres:18 >/dev/null
-	@until docker exec ginkgo-pg pg_isready -q -U postgres; do sleep 0.3; done
+	@until docker exec ginkgo-pg pg_isready -q -h 127.0.0.1 -U postgres; do sleep 0.3; done
 
 db-stop:
 	docker rm -fv ginkgo-pg

@@ -35,4 +35,5 @@ than a small fix, open an issue first so we can agree on the approach.
 
 The Claude Code plugin lives in [`plugin/`](plugin), and the repository root is its marketplace. Check it with
 `claude plugin validate ./` and `claude plugin validate ./plugin`. Try it locally with
-`claude --plugin-dir ./plugin`. Bump `version` in `plugin/.claude-plugin/plugin.json` when the skills change.
+`claude --plugin-dir ./plugin`. Bump `version` in `plugin/.claude-plugin/plugin.json` with every plugin change:
+installed copies update only when it changes.
