@@ -4,6 +4,11 @@ Long-term memory for AI agents: one Go binary (`ginkgod`) on PostgreSQL, spoken 
 layered memory for users and organizations. The design is `docs/design/memory-model.md`; read it before touching
 access, search or precedence.
 
+ginkgo workspace: ~/ginkgo
+
+The project remembers itself: with the ginkgo plugin installed, agents recall from and write to the personal
+workspace above, on whatever server each contributor runs. Nothing there is shared through this repository.
+
 ## Never, at all
 
 - **Never store a key or token in clear.** API keys are kept as their SHA-256 and shown once, when created. Secrets are
