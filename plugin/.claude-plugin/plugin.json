@@ -9,6 +9,7 @@
   "homepage": "https://blagojsk.github.io/ginkgo/",
   "repository": "https://github.com/blagojsk/ginkgo",
   "license": "MIT",
+  "privacyPolicyUrl": "https://github.com/blagojsk/ginkgo#privacy",
   "keywords": ["memory", "mcp", "agents", "postgresql"],
   "userConfig": {
     "mcp_url": {
