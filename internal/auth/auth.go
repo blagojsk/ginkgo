@@ -2,8 +2,9 @@
 //
 // A key is "gk_" + 43 base64url characters (32 random bytes) and acts as a
 // user, or as an org (optionally pinned to one org workspace). Only its
-// SHA-256 is stored. Verified keys are cached for CacheTTL so a request costs
-// no extra round trip; revoking through this process evicts at once.
+// SHA-256 is stored, and lookups go by that hash, so the secret itself is
+// never compared. Verified keys are cached for CacheTTL so a request costs no
+// extra round trip; revoking evicts at once.
 package auth
 
 import (
@@ -17,26 +18,29 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/blagojsk/ginkgo/internal/apperr"
 	"github.com/blagojsk/ginkgo/internal/store"
 )
 
 const (
 	keyPrefix = "gk_"
+	keyLen    = len(keyPrefix) + 43
+	// CacheTTL bounds how long a key revoked elsewhere, unannounced, keeps working here.
 	CacheTTL  = 60 * time.Second
+	maxCached = 10000
 )
 
-var (
-	ErrUnauthorized = errors.New("invalid or revoked API key")
-	ErrBadRequest   = errors.New("bad request")
-)
+var errUnauthorized = apperr.New(apperr.Unauthorized, "invalid or revoked API key", nil)
 
 type Auth struct {
-	pool  *pgxpool.Pool
-	mu    sync.RWMutex
-	cache map[[32]byte]cached
+	pool *pgxpool.Pool
+	now  func() time.Time
+
+	mu        sync.RWMutex
+	cache     map[[32]byte]cached
+	maxCached int
 }
 
 type cached struct {
@@ -44,17 +48,19 @@ type cached struct {
 	expires time.Time
 }
 
-func New(pool *pgxpool.Pool) *Auth { return &Auth{pool: pool, cache: map[[32]byte]cached{}} }
+func New(pool *pgxpool.Pool) *Auth {
+	return &Auth{pool: pool, now: time.Now, cache: map[[32]byte]cached{}, maxCached: maxCached}
+}
 
 func hash(key string) [32]byte { return sha256.Sum256([]byte(key)) }
 
 // Verify resolves a key to its principal.
 func (a *Auth) Verify(ctx context.Context, key string) (*store.Principal, error) {
-	if !strings.HasPrefix(key, keyPrefix) || len(key) != len(keyPrefix)+43 {
-		return nil, ErrUnauthorized
+	if !strings.HasPrefix(key, keyPrefix) || len(key) != keyLen {
+		return nil, errUnauthorized
 	}
 	h := hash(key)
-	now := time.Now()
+	now := a.now()
 	a.mu.RLock()
 	c, ok := a.cache[h]
 	a.mu.RUnlock()
@@ -72,7 +78,7 @@ func (a *Auth) Verify(ctx context.Context, key string) (*store.Principal, error)
 		WHERE k.key_hash = $1 AND k.revoked_at IS NULL`, h[:]).
 		Scan(&p.KeyID, &p.KeyName, &userID, &handle, &orgID, &orgSlug, &wsID, &wsSlug)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrUnauthorized
+		return nil, errUnauthorized
 	}
 	if err != nil {
 		return nil, err
@@ -83,12 +89,13 @@ func (a *Auth) Verify(ctx context.Context, key string) (*store.Principal, error)
 		}
 		return *s
 	}
-	p.UserID, p.Handle, p.OrgID, p.OrgSlug, p.WorkspaceID = deref(userID), deref(handle), deref(orgID), deref(orgSlug), deref(wsID)
+	p.UserID, p.Handle, p.OrgID, p.OrgSlug = deref(userID), deref(handle), deref(orgID), deref(orgSlug)
+	p.WorkspaceID = deref(wsID)
 	if wsSlug != nil {
 		p.Workspace = p.OrgSlug + "/" + *wsSlug
 	}
 	a.mu.Lock()
-	if len(a.cache) > 10000 {
+	if len(a.cache) >= a.maxCached {
 		clear(a.cache)
 	}
 	a.cache[h] = cached{p: &p, expires: now.Add(CacheTTL)}
@@ -106,13 +113,11 @@ func (a *Auth) evict(keyID string) {
 	}
 }
 
-func newKey() (string, [32]byte, error) {
+func newKey() (string, [32]byte) {
 	var raw [32]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		return "", raw, err
-	}
+	rand.Read(raw[:]) // never fails: crypto/rand crashes the program instead
 	key := keyPrefix + base64.RawURLEncoding.EncodeToString(raw[:])
-	return key, hash(key), nil
+	return key, hash(key)
 }
 
 type Key struct {
@@ -123,8 +128,6 @@ type Key struct {
 	CreatedAt time.Time  `json:"created_at"`
 	RevokedAt *time.Time `json:"revoked_at"`
 }
-
-func badRequest(msg string) error { return errors.Join(ErrBadRequest, errors.New(msg)) }
 
 // CreateUserKey issues a key that acts as the user.
 func (a *Auth) CreateUserKey(ctx context.Context, handle, name string) (*Key, string, error) {
@@ -153,20 +156,15 @@ func (a *Auth) CreateOrgKey(ctx context.Context, owner, name string) (*Key, stri
 func (a *Auth) create(ctx context.Context, name, sql, ownerArg, ownerLabel, kind string) (*Key, string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 128 {
-		return nil, "", badRequest("key name must be 1-128 characters")
+		return nil, "", apperr.New(apperr.Invalid, "key name must be 1-128 characters",
+			apperr.Details{"field": "name", "reason": "malformed"})
 	}
-	key, h, err := newKey()
-	if err != nil {
-		return nil, "", err
-	}
+	key, h := newKey()
 	k := Key{Name: name, Owner: ownerLabel, Kind: kind}
-	err = a.pool.QueryRow(ctx, sql, ownerArg, name, h[:]).Scan(&k.ID, &k.CreatedAt)
+	err := a.pool.QueryRow(ctx, sql, ownerArg, name, h[:]).Scan(&k.ID, &k.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, "", badRequest("no such " + kind)
-	}
-	var pe *pgconn.PgError
-	if errors.As(err, &pe) && pe.Code == "23514" {
-		return nil, "", badRequest("invalid key")
+		return nil, "", apperr.New(apperr.Invalid, "no such "+kind,
+			apperr.Details{"field": "owner", "reason": "not_found"})
 	}
 	if err != nil {
 		return nil, "", err
@@ -175,19 +173,21 @@ func (a *Auth) create(ctx context.Context, name, sql, ownerArg, ownerLabel, kind
 }
 
 func (a *Auth) RevokeKey(ctx context.Context, id string) error {
-	tag, err := a.pool.Exec(ctx, `UPDATE api_keys SET revoked_at = now() WHERE id::text = $1 AND revoked_at IS NULL`, id)
+	tag, err := a.pool.Exec(ctx,
+		`UPDATE api_keys SET revoked_at = now() WHERE id::text = $1 AND revoked_at IS NULL`, id)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
-		return badRequest("no active key with that id")
+		return apperr.New(apperr.Invalid, "no active key with that id",
+			apperr.Details{"field": "id", "reason": "not_found"})
 	}
 	a.evict(id)
 	return nil
 }
 
 func (a *Auth) ListKeys(ctx context.Context) ([]Key, error) {
-	rows, err := a.pool.Query(ctx, `
+	rows, _ := a.pool.Query(ctx, `
 		SELECT k.id::text, k.name,
 		       CASE WHEN u.id IS NOT NULL THEN '@' || u.handle
 		            WHEN w.id IS NOT NULL THEN o.slug || '/' || w.slug ELSE o.slug END AS owner,
@@ -198,9 +198,7 @@ func (a *Auth) ListKeys(ctx context.Context) ([]Key, error) {
 		LEFT JOIN orgs o ON o.id = k.org_id
 		LEFT JOIN workspaces w ON w.id = k.workspace_id
 		ORDER BY k.revoked_at IS NOT NULL, owner, k.name`)
-	if err != nil {
-		return nil, err
-	}
+	// pgx reports a failed Query through the rows as well.
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Key, error) {
 		var k Key
 		return k, r.Scan(&k.ID, &k.Name, &k.Owner, &k.Kind, &k.CreatedAt, &k.RevokedAt)
