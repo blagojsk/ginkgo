@@ -12,13 +12,13 @@ GATE_DB := postgres://postgres:ginkgo@127.0.0.1:$(GATE_PORT)/ginkgo?sslmode=disa
 # A long-lived Postgres for working on the code (make test, make bench, go run).
 DEV_DB := postgres://postgres:ginkgo@localhost:55432/ginkgo?sslmode=disable
 
-.PHONY: check quick heavy gofmt-check vet staticcheck columns build vulncheck test-race cover \
+.PHONY: check quick heavy gofmt-check vet staticcheck columns ui-test build vulncheck test-race cover \
 	test bench db db-stop provision deploy key admin logs
 
 # Every gate: `mkdir -p logs && make check > logs/check.log 2>&1`, then read the exit code.
 check: quick heavy
 
-quick: gofmt-check vet staticcheck columns
+quick: gofmt-check vet staticcheck columns ui-test
 
 gofmt-check:
 	@out="$$(git ls-files -z '*.go' | xargs -0 $$(go env GOROOT)/bin/gofmt -l)"; \
@@ -32,6 +32,10 @@ staticcheck:
 
 columns:
 	scripts/check-columns.sh
+
+# The admin UI's tests: Node's own test runner over a fake DOM, no packages.
+ui-test:
+	node --test test/ui/*.test.mjs
 
 heavy: build vulncheck cover
 
