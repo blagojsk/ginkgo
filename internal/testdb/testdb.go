@@ -66,7 +66,12 @@ func Reset(t testing.TB, pool *pgxpool.Pool) {
 // test can release it knowing the race it set up is under way.
 func WaitForLock(t testing.TB, pool *pgxpool.Pool) {
 	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+	waitForLock(t, pool, 10*time.Second)
+}
+
+func waitForLock(t testing.TB, pool *pgxpool.Pool, limit time.Duration) {
+	t.Helper()
+	for deadline := time.Now().Add(limit); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 		var waiting bool
 		Must(t, pool.QueryRow(context.Background(), `SELECT EXISTS (SELECT FROM pg_stat_activity
 			WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waiting))
@@ -74,7 +79,7 @@ func WaitForLock(t testing.TB, pool *pgxpool.Pool) {
 			return
 		}
 	}
-	t.Fatal("no query waited on a lock within 10s")
+	t.Fatal("no query waited on a lock within ", limit)
 }
 
 // Must stops the test on err.

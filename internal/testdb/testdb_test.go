@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/blagojsk/ginkgo/internal/testdb"
 )
@@ -40,6 +41,15 @@ func TestMust(t *testing.T) {
 	}
 	if testdb.Must(f, errors.New("x")); !f.fatal {
 		t.Error("an error did not stop the test")
+	}
+}
+
+// TestWaitForLockGivesUp when nothing waits on a lock.
+func TestWaitForLockGivesUp(t *testing.T) {
+	pool := testdb.Open(t)
+	f := &fakeTB{}
+	if testdb.WaitForLockWithin(f, pool, 20*time.Millisecond); !f.fatal {
+		t.Error("returned although nothing waited")
 	}
 }
 
