@@ -35,8 +35,8 @@ and `forget` take only an id and reject a `workspace` argument. Without a worksp
 
 ## 2. Recall before acting
 
-- Search is lexical (English full text, with a fallback for typos), not semantic. Build `query` from words likely to
-  appear in the memory: "indent tabs spaces" finds more than "how should code look".
+- Search is lexical (English full text over content, key and tags, with a fallback for typos), not semantic. Build
+  `query` from words likely to appear in the memory: "indent tabs spaces" finds more than "how should code look".
 - Prefer two or three narrow queries to one broad one. With no `query`, recall lists the newest memories, not the most
   relevant.
 - For a known setting, recall by `key`, e.g. `code-style.indent`.

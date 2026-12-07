@@ -10,8 +10,8 @@ import (
 	"github.com/blagojsk/ginkgo/internal/apperr"
 )
 
-// Search ranks by full-text relevance (any query term may match, English
-// stemming) with a small boost per layer of precedence, falls back to
+// Search ranks by full-text relevance over content, key and tags (any query
+// term may match, English stemming, key words weigh most) with a small boost per layer of precedence, falls back to
 // trigram similarity on a full-text miss (typos), then applies key
 // overrides. With no text it lists newest first.
 func (s *Store) Search(ctx context.Context, p *Principal, q Query) ([]*Memory, error) {

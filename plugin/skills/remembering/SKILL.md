@@ -35,7 +35,7 @@ for example from a `~/name` workspace or when the user belongs to several orgs, 
 - One self-contained fact per memory, readable with no context: "This repo uses tabs for Go and 2 spaces for YAML",
   not "use tabs".
 - Use the words someone will search for; recall is lexical.
-- Add a few short lowercase `tags`, e.g. `style`, `deploy`, `testing`.
+- Add a few short lowercase `tags`, e.g. `style`, `deploy`, `testing`. Recall matches words in tags and keys too.
 - Never store secrets, API keys, tokens, passwords or personal data about anyone. ginkgo doesn't filter them out, and
   shared layers are read by every member.
 
