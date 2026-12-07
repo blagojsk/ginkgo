@@ -37,13 +37,17 @@ as_ginkgo() { sudo -u ginkgo bash -c 'set -a; . /etc/ginkgo/ginkgod.env; set +a;
 addr="$(as_ginkgo bash -c 'echo "${GINKGO_ADDR:-127.0.0.1:8090}"')"
 case "$addr" in :*) addr="127.0.0.1$addr" ;; esac
 
-# Healthy means the given binary is the one answering: /version matches it.
+# Healthy means the given binary is the one answering: /version matches it. A
+# release from before /version has no version command; for it, answering
+# /healthz at all is the best check there is.
 healthy() {
-  local want
-  want="$(as_ginkgo "$1" version)" || return 1
+  local want url="http://$addr/version" got
+  if ! want="$(as_ginkgo "$1" version 2>/dev/null)"; then
+    want="" url="http://$addr/healthz"
+  fi
   for _ in $(seq 1 20); do
-    if [ "$(curl -fsS "http://$addr/version" 2>/dev/null)" = "$want" ]; then
-      echo "healthy: $want"
+    if got="$(curl -fsS "$url" 2>/dev/null)" && { [ -z "$want" ] || [ "$got" = "$want" ]; }; then
+      echo "healthy: ${want:-$got}"
       return 0
     fi
     sleep 0.5
