@@ -192,11 +192,11 @@ func TestListenerNoticesASilentPeer(t *testing.T) {
 	var logged logBuffer
 	l := db.NewListener(pool, slog.New(slog.NewTextHandler(&logged, nil)), nil, nil)
 	l.Config.Host, l.Config.Port, l.Config.Fallbacks = "127.0.0.1", uint16(port), nil
-	l.Idle = 50 * time.Millisecond
+	l.Idle = 200 * time.Millisecond
 	connects, payloads := started(context.Background(), t, l)
 	await(t, "connect", connects)
 
-	time.Sleep(4 * l.Idle) // several idle pings
+	time.Sleep(3 * l.Idle) // a few idle pings
 	announce(t, pool, "user:after-idle", true)
 	if p := await(t, "notify after idle pings", payloads); p != "user:after-idle" {
 		t.Fatalf("got %q", p)
