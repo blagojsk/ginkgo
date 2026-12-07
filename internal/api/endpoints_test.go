@@ -2,12 +2,17 @@ package api_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/blagojsk/ginkgo/internal/api"
 	"github.com/blagojsk/ginkgo/internal/apperr"
@@ -113,26 +118,35 @@ func TestMCPTools(t *testing.T) {
 		t.Errorf("update_memory without metadata: %v", out)
 	}
 
-	post := func(url, key string) int {
+	post := func(url, key string) (int, string) {
 		req, _ := http.NewRequest("POST", url+"/mcp", strings.NewReader(`{}`))
 		req.Header.Set("Authorization", "Bearer "+key)
 		req.Header.Set("Content-Type", "application/json")
 		res, err := http.DefaultClient.Do(req)
 		testdb.Must(t, err)
-		res.Body.Close()
-		return res.StatusCode
+		defer res.Body.Close()
+		b, err := io.ReadAll(res.Body)
+		testdb.Must(t, err)
+		return res.StatusCode, string(b)
 	}
-	if c := post(e.url, "gk_"+strings.Repeat("x", 43)); c != 401 {
+	if c, _ := post(e.url, "gk_"+strings.Repeat("x", 43)); c != 401 {
 		t.Errorf("unknown key: %d", c)
 	}
-	// A database failure while verifying is logged, and the request refused.
-	broken := testdb.Open(t)
-	broken.Close()
+	// A database failure while verifying is logged; the client is told only
+	// that something failed, never the driver's text with hosts and users.
+	dsn, err := url.Parse(testdb.URL(t))
+	testdb.Must(t, err)
+	dsn.User = url.UserPassword(dsn.User.Username(), "wrong")
+	broken, err := pgxpool.New(context.Background(), dsn.String())
+	testdb.Must(t, err)
+	t.Cleanup(broken.Close)
 	var logged bytes.Buffer
 	srv := httptest.NewServer((&api.Server{Store: store.New(pool), Auth: auth.New(broken),
 		Log: slog.New(slog.NewTextHandler(&logged, nil))}).Handler())
 	t.Cleanup(srv.Close)
-	if c := post(srv.URL, w.ana); c < 400 || !strings.Contains(logged.String(), "verify token") {
-		t.Errorf("verify failing: %d %s", c, logged.String())
+	c, body := post(srv.URL, w.ana)
+	if c != 500 || strings.TrimSpace(body) != "internal error" || !strings.Contains(logged.String(), "verify token") ||
+		!strings.Contains(logged.String(), dsn.User.Username()) {
+		t.Errorf("verify failing: %d %q, logged %s", c, body, logged.String())
 	}
 }

@@ -54,8 +54,9 @@ func (s *Server) mcpHandler() http.Handler {
 			return nil, mcpauth.ErrInvalidToken
 		}
 		if err != nil {
+			// The SDK sends this error's text as the response body.
 			s.Log.Error("verify token", "err", err)
-			return nil, err
+			return nil, errors.New("internal error")
 		}
 		return &mcpauth.TokenInfo{UserID: p.KeyID, Extra: map[string]any{"principal": p}}, nil
 	}
