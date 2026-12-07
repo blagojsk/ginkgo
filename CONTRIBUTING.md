@@ -21,7 +21,7 @@ than a small fix, open an issue first so we can agree on the approach.
    ```
 
    It runs gofmt, vet, staticcheck, a 120-column line check, the build, govulncheck and `go test -race` against a
-   throwaway Postgres.
+   throwaway Postgres. Coverage is held at 100%: the gate fails on any block no test ran.
 4. Use [conventional commits](https://www.conventionalcommits.org/) (`feat`, `fix`, `docs`, `ci`, …).
 5. Open a pull request that says what changed, why, and how you tested it.
 

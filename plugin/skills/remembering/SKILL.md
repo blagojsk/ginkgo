@@ -20,13 +20,15 @@ personal preference stated as "remember", go ahead and say which layer you used.
 | A fact the whole project team should share | `workspace` | members with the `writer` role, and org keys pinned to it |
 | A rule for the whole organization | `org` | org owners and admins, and org keys not pinned to a workspace |
 
-If `whoami` is available, offer only layers in its `writable_layers`.
+If `whoami` is available, offer only layers in its `writable_layers`. For `org` outside an org workspace, offer the
+slugs in its `writable_orgs`.
 
 If the user hesitates between a personal and a shared layer, suggest the personal one: it can be promoted later, and
 every member reads a shared memory. Always confirm before writing `workspace` or `org`.
 
 `workspace` and `user@workspace` need a workspace (see the `using-memory` skill). For `org` outside an org workspace,
-for example from a `~/name` workspace or when the user belongs to several orgs, pass the org's slug as `org`.
+for example from a `~/name` workspace or when the user belongs to several orgs, pass the chosen slug from
+`writable_orgs` as `org`.
 
 ## Write a good memory
 

@@ -25,8 +25,9 @@ workspace the caller doesn't belong to is refused ("not a member of workspace â€
 so before the first write in a session, tell the user which workspace you're about to use.
 
 Once you have a workspace, call `whoami` with it, if the server has that tool. It returns who you act as, the
-`workspace` it resolved, and `writable_layers` for it. A `workspace_error` means the workspace can't be used as
-given; show its message to the user. `whoami` never creates a workspace.
+`workspace` it resolved, `writable_layers` for it and, outside an org workspace, `writable_orgs`. A
+`workspace_error` means the workspace can't be used as given; show its message to the user. `whoami` never creates
+a workspace.
 
 Pass the workspace as `workspace` on `recall`, `remember`, `promote_memory` and `whoami`. `get_memory`, `update_memory`
 and `forget` take only an id and reject a `workspace` argument. Without a workspace, recall sees only the `org` and

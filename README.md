@@ -115,8 +115,8 @@ claude mcp add --transport http ginkgo https://memory.example.com/mcp \
 Workspaces are always written `org/name` or `~/name` (personal; created on
 first write). `X-Ginkgo-Workspace` sets the workspace context for every call (any call can
 override it with `workspace`). MCP tools: `remember`, `recall`, `get_memory`,
-`update_memory`, `promote_memory`, `forget`, `whoami` (who you act as, the workspace in context and the layers you
-may write). `remember` always takes an
+`update_memory`, `promote_memory`, `forget`, `whoami` (who you act as, the workspace in context, the layers you
+may write and, outside an org workspace, the orgs you may write as `writable_orgs`). `remember` always takes an
 explicit `layer`; there is no default.
 
 ### HTTP
@@ -130,7 +130,7 @@ All `/v1` routes take `Authorization: Bearer gk_...` and honour
 | `GET` | `/v1/memories` | `?q=&workspace=&layer=&tag=&key=&all=true&include_shadowed=true&limit=&before=` |
 | `POST` | `/v1/search` | `{"query", "workspace"?, "layers"?, "tags"?, "key"?, "include_shadowed"?, "all"?, "limit"?}` |
 | `GET` `PATCH` `DELETE` | `/v1/memories/{id}` | patch any of `content`, `key` (`""` removes), `tags`, `metadata` |
-| `POST` | `/v1/memories/{id}/promote` | `{"layer", "workspace"?, "org"?}`: copy into another layer you may write; the copy keeps the original author, records `promoted_by` and says `"replaced"` when keyed |
+| `POST` | `/v1/memories/{id}/promote` | `{"layer", "workspace"?, "org"?}`: copy into another layer you may write; the copy is yours and names its original as `promoted_from`; promoting into the memory's own scope is refused (400, `same_scope`); says `"replaced"` when keyed |
 | `GET` | `/v1/me` | the caller, its orgs and workspaces |
 | `GET` | `/healthz` | no auth |
 | `GET` | `/version` | no auth: `{"version", "revision", "modified", "go"}` from the build |
@@ -208,9 +208,10 @@ make admin     DEPLOY_HOST=<ssh-host> CMD="org create acme"
 make key       DEPLOY_HOST=<ssh-host> OWNER=@ana NAME=laptop
 ```
 
-`deploy` builds a static linux/amd64 binary and runs `ginkgod migrate` with it before the swap, aborting if that
-fails. It then swaps the binary in, checks that `/version` answers with the new build, and rolls the binary back if
-not; migrations are expand-only, so the schema stays.
+`deploy` refuses a dirty tree, builds a static linux/amd64 binary and runs `ginkgod migrate` with it before the
+swap, aborting if that fails. It then swaps the binary in and checks that `/version`, on the `GINKGO_ADDR` from the
+service's env file, answers with the new build. If not, it rolls back to the previous binary, which it keeps only
+once that binary has served healthily, and checks that one too; migrations are expand-only, so the schema stays.
 
 Pushing a `v*` tag on `main` makes `.github/workflows/release.yml` publish static linux amd64 and arm64 binaries with
 `SHA256SUMS`.

@@ -13,7 +13,8 @@ description: >-
 It takes the memory `id` and the target `layer`, plus `workspace` for the workspace layers and `org` for `org` outside
 an org workspace.
 
-- The copy keeps the original author; current servers also record who promoted it (`promoted_by`).
+- The copy is yours: you become its author, and `promoted_from` gives the original's id. Promoting into the layer
+  and workspace the memory is already in is refused (`same_scope`).
 - It copies; the original stays. If both are keyed, the higher layer wins for this user. A `user@workspace` original
   keeps overriding a `workspace` copy, so offer to `forget` it, or to remove its key with `update_memory` and
   `key: ""`. A `user` original is overridden by its `workspace` copy.

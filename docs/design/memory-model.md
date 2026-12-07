@@ -129,9 +129,10 @@ Within workspace `acme/payments`, from lowest to highest:
 - A memory you can read but not change returns 403; one you can't read
   returns 404.
 - **Promote** copies a memory up a layer (for example L4 → L3) when the
-  caller may write there; the copy keeps the original author and records
-  who promoted it (`promoted_by`). Copies made before migration 0002 name
-  the promoter as author.
+  caller may write there. The copy is the promoter's own memory and
+  records the original's id (`promoted_from`, cleared if the original is
+  deleted); it never shows the original's author to the readers of the
+  target layer. Promoting into the source's own scope is refused.
 - Any of a user's keys may edit or delete that user's L2/L4 memories.
   Shared layers follow the write column in §2.
 
@@ -146,7 +147,7 @@ workspace_members(workspace_id, user_id, role)     -- writer | reader (org works
 scopes(id, kind, org_id, workspace_id, user_id)    -- unique per kind
 api_keys(id, user_id NULL, org_id NULL, workspace_id NULL, name, key_hash, revoked_at)
 memories(id, scope_id, author_user_id, author_key_id, key NULL,
-         promoted_by_user_id NULL, promoted_by_key_id NULL,
+         promoted_from NULL,                            -- the memory it was promoted from
          content, tags, metadata, created_at, updated_at, tsv)
   index (scope_id, id DESC), unique (scope_id, key) WHERE key IS NOT NULL
 schema_migrations(version, checksum)               -- sha256 of each applied file
