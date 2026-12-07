@@ -53,7 +53,10 @@ func (s *Store) create(ctx context.Context, p *Principal, in NewMemory, a author
 	if err != nil {
 		return nil, err
 	}
-	var id string
+	var (
+		id       string
+		replaced bool
+	)
 	for attempt := 0; ; attempt++ {
 		err = s.pool.QueryRow(ctx, `
 		WITH ins AS (
@@ -73,9 +76,9 @@ func (s *Store) create(ctx context.Context, p *Principal, in NewMemory, a author
 			author_user_id = EXCLUDED.author_user_id, author_key_id = EXCLUDED.author_key_id,
 			promoted_by_user_id = EXCLUDED.promoted_by_user_id, promoted_by_key_id = EXCLUDED.promoted_by_key_id,
 			updated_at = now()
-		RETURNING id::text`,
+		RETURNING id::text, old.id IS NOT NULL`,
 			t.kind, t.orgID, t.wsID, t.userID, a.user, a.key, a.promotedByUser, a.promotedByKey,
-			key, in.Content, tags, []byte(in.Metadata)).Scan(&id)
+			key, in.Content, tags, []byte(in.Metadata)).Scan(&id, &replaced)
 		// Two first writes racing to create a scope: the loser's snapshot
 		// sees neither its insert nor the winner's row. Once more fixes it.
 		if !errors.Is(err, pgx.ErrNoRows) || attempt > 0 {
@@ -85,7 +88,12 @@ func (s *Store) create(ctx context.Context, p *Principal, in NewMemory, a author
 	if err != nil {
 		return nil, err
 	}
-	return s.byID(ctx, id)
+	m, err := s.byID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	m.Replaced = &replaced
+	return m, nil
 }
 
 // Get returns a memory the caller can reach from any context.

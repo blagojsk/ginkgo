@@ -118,7 +118,8 @@ func rawJSON(m map[string]any) json.RawMessage {
 func (s *Server) addTools(srv *mcp.Server) {
 	destructive := true
 
-	mcp.AddTool(srv, &mcp.Tool{Name: "remember", Description: "Store a memory in a chosen layer."},
+	mcp.AddTool(srv, &mcp.Tool{Name: "remember", Description: "Store a memory in a chosen layer. " +
+		`With a key already used in that scope it replaces that memory, and the result says "replaced": true.`},
 		func(ctx context.Context, req *mcp.CallToolRequest, in rememberIn) (*mcp.CallToolResult, any, error) {
 			return s.toolResult(s.Store.Create(ctx, caller(req), store.NewMemory{
 				Content: in.Content, Layer: in.Layer, Workspace: workspace(req, in.Workspace), Org: in.Org,
@@ -152,7 +153,9 @@ func (s *Server) addTools(srv *mcp.Server) {
 		})
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "promote_memory",
-		Description: "Copy a memory into another layer, e.g. your workspace note into the shared workspace layer."},
+		Description: "Copy a memory into another layer, e.g. your workspace note into the shared workspace layer. " +
+			`The original stays and the copy keeps its author; "replaced" says whether it replaced a memory with ` +
+			`the same key there.`},
 		func(ctx context.Context, req *mcp.CallToolRequest, in promoteIn) (*mcp.CallToolResult, any, error) {
 			return s.toolResult(s.Store.Promote(ctx, caller(req), in.ID, in.Layer, workspace(req, in.Workspace), in.Org))
 		})

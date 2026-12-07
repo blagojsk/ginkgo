@@ -35,6 +35,9 @@ type Memory struct {
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
 	Score      *float64  `json:"score,omitempty"`
+	// Replaced is set only on what a write returns: whether it replaced a
+	// memory with the same key in the same scope.
+	Replaced *bool `json:"replaced,omitempty"`
 	// Shadows counts lower-precedence memories with the same key that this
 	// one overrides. OverriddenBy is set (only with include_shadowed) on a
 	// memory that a higher-precedence one overrides.
