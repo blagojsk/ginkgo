@@ -12,7 +12,7 @@ GATE_DB := postgres://postgres:ginkgo@127.0.0.1:$(GATE_PORT)/ginkgo?sslmode=disa
 # A long-lived Postgres for working on the code (make test, make bench, go run).
 DEV_DB := postgres://postgres:ginkgo@localhost:55432/ginkgo?sslmode=disable
 
-.PHONY: check quick heavy gofmt-check vet staticcheck columns build vulncheck test-race \
+.PHONY: check quick heavy gofmt-check vet staticcheck columns build vulncheck test-race cover \
 	test bench db db-stop provision deploy key admin logs
 
 # Every gate: `mkdir -p logs && make check > logs/check.log 2>&1`, then read the exit code.
@@ -33,7 +33,7 @@ staticcheck:
 columns:
 	scripts/check-columns.sh
 
-heavy: build vulncheck test-race
+heavy: build vulncheck cover
 
 build:
 	go build ./...
@@ -41,14 +41,25 @@ build:
 vulncheck:
 	go run $(GOVULNCHECK) ./...
 
-# Every package against one tmpfs Postgres, removed with its volume.
-test-race:
+# $(call gate,command) runs command against one tmpfs Postgres, removed with its volume.
+define gate
 	docker rm -fv $(GATE_PG) > /dev/null 2>&1 || true
 	docker run -d --name $(GATE_PG) --tmpfs /var/lib/postgresql -e POSTGRES_PASSWORD=ginkgo \
 		-e POSTGRES_DB=ginkgo -p 127.0.0.1:$(GATE_PORT):5432 postgres:18 > /dev/null
 	trap 'docker rm -fv $(GATE_PG) > /dev/null' EXIT; \
 	until docker exec $(GATE_PG) pg_isready -q -h 127.0.0.1 -U postgres; do sleep 0.3; done; \
-	GINKGO_TEST_DATABASE_URL='$(GATE_DB)' go test -race -count=1 -p 1 ./...
+	GINKGO_TEST_DATABASE_URL='$(GATE_DB)' $(1)
+endef
+
+test-race:
+	$(call gate,go test -race -count=1 -p 1 ./...)
+
+# test-race, measuring what every test covers in every package; anything below 100.0% fails.
+cover:
+	mkdir -p logs
+	$(call gate,go test -race -count=1 -p 1 -coverpkg=./... -coverprofile=logs/cover.out ./...)
+	@total="$$(go tool cover -func=logs/cover.out | awk '/^total:/ {print $$3}')"; echo "coverage: $$total"; \
+	if [ "$$total" != "100.0%" ]; then go tool cover -func=logs/cover.out | awk '$$3 != "100.0%"'; exit 1; fi
 
 build-bin:
 	go build -o bin/ginkgod ./cmd/ginkgod
