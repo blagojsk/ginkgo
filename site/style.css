@@ -60,10 +60,12 @@ code { font-family: var(--mono); font-size: 0.88em; }
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
   padding: 12px max(24px, calc((100vw - 1040px) / 2));
   background: var(--page);
-  background: color-mix(in srgb, var(--page) 88%, transparent);
   -webkit-backdrop-filter: saturate(1.4) blur(8px);
   backdrop-filter: saturate(1.4) blur(8px);
   border-bottom: 1px solid var(--border);
+}
+@supports (background: color-mix(in srgb, red 50%, transparent)) {
+  .top { background: color-mix(in srgb, var(--page) 88%, transparent); }
 }
 .brand { display: flex; align-items: center; gap: 8px; text-decoration: none; font-weight: 600; font-size: 18px; }
 .top nav { display: flex; align-items: center; gap: 20px; font-size: 14px; }
@@ -173,6 +175,6 @@ footer a:hover { color: var(--ink); }
   .facts { grid-template-columns: repeat(2, 1fr); }
   .layers-wrap { grid-template-columns: 1fr; }
   .l-ws, .l-user, .l-org { margin-left: 0; }
-  .code pre { padding-top: 44px; }
+  .code:has(.copy:not([hidden])) pre { padding-top: 44px; }
   section.support { padding: 20px; }
 }

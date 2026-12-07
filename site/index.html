@@ -18,6 +18,8 @@
   <meta property="og:image" content="https://blagojsk.github.io/ginkgo/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="The ginkgo leaf beside the words: Long-term memory for AI agents.">
+  <meta property="og:site_name" content="ginkgo">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="favicon.ico" sizes="32x32">
   <link rel="icon" href="leaf.svg" type="image/svg+xml">
@@ -43,15 +45,15 @@
   <main>
     <section class="hero">
       <h1>Long-term memory for AI agents.</h1>
-      <p class="lede">One Go binary on PostgreSQL. Your agents remember, recall and forget over MCP or HTTP in a few
-        milliseconds, with memory layered for you, your team and your organization.</p>
+      <p class="lede">One Go binary on PostgreSQL. Your agents remember, recall and forget over MCP or HTTP, with memory
+        layered for you, your team and your organization.</p>
       <div class="actions">
         <a class="btn btn-primary" href="#connect">Connect an agent</a>
         <a class="btn" href="https://github.com/blagojsk/ginkgo#readme">Read the docs</a>
       </div>
       <ul class="facts">
         <li><strong>MCP + HTTP</strong><span>Six tools, one JSON API</span></li>
-        <li><strong>&lt; 4 ms</strong><span>p50 for every call, measured locally</span></li>
+        <li><strong>&lt; 4 ms</strong><span>p50 over HTTP, measured locally</span></li>
         <li><strong>4 layers</strong><span>Isolation, inheritance, precedence</span></li>
         <li><strong>MIT</strong><span>Self-hosted, one binary</span></li>
       </ul>
@@ -111,9 +113,11 @@
       <div class="code">
         <button class="copy" type="button" data-copy="plugin-cmd" hidden>Copy</button>
         <span class="sr" role="status"></span>
-        <pre id="plugin-cmd" tabindex="0"
+        <pre id="plugin-cmd" tabindex="0" role="region"
           aria-label="Install command"><code>/plugin install ginkgo --marketplace blagojsk/ginkgo</code></pre>
       </div>
+      <p class="note">Before Claude Code 2.1.275, run <code>/plugin marketplace add blagojsk/ginkgo</code>, then
+        <code>/plugin install ginkgo@ginkgo</code>.</p>
       <p class="note">Codex, Cursor, Gemini CLI and other MCP clients connect to the same endpoint with a bearer key;
         the skills follow the open Agent Skills format.
         <a class="more" href="https://github.com/blagojsk/ginkgo/blob/main/docs/agents.md">Setup per agent</a>.</p>

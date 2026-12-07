@@ -9,10 +9,13 @@ document.querySelectorAll(".copy").forEach((btn) => {
       await navigator.clipboard.writeText(pre.textContent);
     } catch {
       getSelection().selectAllChildren(pre);
-      msg = "Selected, press copy";
+      msg = "Selected. Press Ctrl+C or Cmd+C";
     }
     btn.textContent = msg;
-    if (status) status.textContent = msg;
+    if (status) {
+      status.textContent = "";
+      requestAnimationFrame(() => { status.textContent = msg; });
+    }
     clearTimeout(timer);
     timer = setTimeout(() => {
       btn.textContent = "Copy";
