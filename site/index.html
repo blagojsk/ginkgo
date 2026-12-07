@@ -13,22 +13,23 @@
   <header class="top">
     <a class="brand" href="./"><img src="leaf.svg" alt="" width="26" height="26"><span>ginkgo</span></a>
     <nav>
-      <a href="#layers">Layers</a>
+      <a href="#layers">How it works</a>
       <a href="#connect">Connect</a>
-      <a href="#api">API</a>
-      <a href="#speed">Speed</a>
-      <a class="btn" href="https://github.com/blagojsk/ginkgo">GitHub</a>
+      <a href="https://github.com/blagojsk/ginkgo#readme">Docs</a>
+      <a class="btn btn-support" href="https://github.com/sponsors/blagojsk">
+        <svg class="heart" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M8 14S2 10 2 6.4a3 3 0 0 1 6-1.6 3 3 0 0 1 6 1.6C14 10 8 14 8 14Z"/></svg>Sponsor</a>
     </nav>
   </header>
 
   <main>
     <section class="hero">
       <h1>Long-term memory for AI agents.</h1>
-      <p class="lede">One Go binary on PostgreSQL. Agents remember, recall, update and forget over MCP or plain JSON,
-        in about a millisecond, with memory layered for people and the organizations they work in.</p>
+      <p class="lede">One Go binary on PostgreSQL. Your agents remember, recall and forget over MCP in about a
+        millisecond, with memory layered for you, your team and your organization.</p>
       <div class="actions">
         <a class="btn btn-primary" href="#connect">Connect an agent</a>
-        <a class="btn" href="https://github.com/blagojsk/ginkgo">Source on GitHub</a>
+        <a class="btn" href="https://github.com/blagojsk/ginkgo#readme">Read the docs</a>
       </div>
       <ul class="facts">
         <li><strong>MCP + HTTP</strong><span>Six tools, one JSON API</span></li>
@@ -40,13 +41,13 @@
 
     <section id="layers">
       <h2>Memory in layers</h2>
-      <p class="section-lede">Users belong to organizations; organizations have workspaces, one per project. Every
-        memory lives in one layer. Lookups go up, never down.</p>
+      <p class="section-lede">Every memory lives in one layer. Agents look up the stack, never down: a workspace sees
+        the organization, but the organization never sees your notes.</p>
       <div class="layers-wrap">
         <ol class="stack" aria-label="Layers from highest to lowest precedence">
           <li class="layer l-uws">
             <span class="swatch" aria-hidden="true"></span>
-            <div><strong>user@workspace</strong><span>Your own notes inside one workspace</span></div>
+            <div><strong>user@workspace</strong><span>Your notes inside one project</span></div>
             <em>Only you</em>
           </li>
           <li class="layer l-ws">
@@ -68,18 +69,16 @@
         <div class="rules">
           <div class="rule">
             <h3>Isolation</h3>
-            <p>Nobody reads another user's personal layers, org owners included. An org key sees the org layer; a
-              workspace key sees its workspace and the org.</p>
+            <p>Nobody reads another user's personal layers, org owners included.</p>
           </div>
           <div class="rule">
             <h3>Inheritance</h3>
-            <p>A recall from a workspace searches every layer visible from there: the org, you, that workspace and
-              your notes in it.</p>
+            <p>A recall from a project searches everything visible from there, in one query.</p>
           </div>
           <div class="rule">
             <h3>Precedence</h3>
-            <p>Give a memory a key, like <code>code-style.indent</code>. The same key higher in the stack overrides
-              the ones below it, and recall returns only the winner.</p>
+            <p>The same key higher in the stack wins: your workspace's <code>code-style.indent</code> overrides the
+              org's.</p>
           </div>
         </div>
       </div>
@@ -87,83 +86,41 @@
 
     <section id="connect">
       <h2>Connect an agent</h2>
-      <p class="section-lede">Issue a key from the admin UI or the CLI, then add the server to Claude Code, once per
-        project. The workspace header sets the context for every call.</p>
+      <p class="section-lede">Run the server, issue a key, then add it to Claude Code once per project.</p>
       <div class="code">
         <button class="copy" type="button" data-copy="mcp-cmd">Copy</button>
         <pre id="mcp-cmd"><code>claude mcp add --transport http ginkgo https://memory.example.com/mcp \
   --header "Authorization: Bearer gk_..." \
   --header "X-Ginkgo-Workspace: acme/payments"</code></pre>
       </div>
-      <div class="tools">
-        <div><code>remember</code><span>Store a memory in an explicit layer</span></div>
-        <div><code>recall</code><span>Search everything visible from here</span></div>
-        <div><code>get_memory</code><span>Read one memory by id</span></div>
-        <div><code>update_memory</code><span>Change content, key, tags or metadata</span></div>
-        <div><code>promote_memory</code><span>Copy a memory to a layer you can write</span></div>
-        <div><code>forget</code><span>Delete a memory</span></div>
-      </div>
+      <p class="tools-line">Tools: <code>remember</code> <code>recall</code> <code>get_memory</code>
+        <code>update_memory</code> <code>promote_memory</code> <code>forget</code></p>
+      <p><a class="more" href="https://github.com/blagojsk/ginkgo#readme">Setup, HTTP API, admin UI and deploy guide
+        on GitHub &rarr;</a></p>
     </section>
 
-    <section id="api">
-      <h2>HTTP API</h2>
-      <p class="section-lede">Every <code>/v1</code> route takes <code>Authorization: Bearer gk_...</code> and honours
-        <code>X-Ginkgo-Workspace</code>. Workspaces are written <code>org/name</code> or <code>~/name</code>.</p>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>Method</th><th>Path</th><th>Does</th></tr></thead>
-          <tbody>
-            <tr><td><code>POST</code></td><td><code>/v1/memories</code></td>
-              <td>Remember; the same key in the same layer is replaced</td></tr>
-            <tr><td><code>GET</code></td><td><code>/v1/memories</code></td>
-              <td>List or search with <code>q</code>, <code>layer</code>, <code>tag</code>, <code>key</code></td></tr>
-            <tr><td><code>POST</code></td><td><code>/v1/search</code></td><td>Search with a JSON body</td></tr>
-            <tr><td><code>GET</code> <code>PATCH</code> <code>DELETE</code></td><td><code>/v1/memories/{id}</code></td>
-              <td>Read, change or forget one memory</td></tr>
-            <tr><td><code>POST</code></td><td><code>/v1/memories/{id}/promote</code></td>
-              <td>Copy into another layer</td></tr>
-            <tr><td><code>GET</code></td><td><code>/v1/me</code></td><td>The caller, its orgs and workspaces</td></tr>
-          </tbody>
-        </table>
+    <section id="support" class="support">
+      <div>
+        <h2>Support ginkgo</h2>
+        <p>ginkgo is free and MIT licensed. If it saves your agents from forgetting, a sponsorship keeps it
+          maintained.</p>
       </div>
-    </section>
-
-    <section id="speed">
-      <h2>Fast enough to call on every turn</h2>
-      <p class="section-lede">One or two SQL round trips per request, keys and memberships cached in memory,
-        keep-alive end to end. Measured against PostgreSQL 18 with 2,000 memories across all four layers.</p>
-      <div class="table-wrap">
-        <table class="bench">
-          <thead><tr><th>Operation</th><th class="num">p50</th><th class="num">p99</th></tr></thead>
-          <tbody>
-            <tr><td>Get</td><td class="num">0.6 ms</td><td class="num">0.8 ms</td></tr>
-            <tr><td>Create</td><td class="num">1.6 ms</td><td class="num">2.8 ms</td></tr>
-            <tr><td>List in a workspace</td><td class="num">1.6 ms</td><td class="num">1.9 ms</td></tr>
-            <tr><td>Search, every row matching</td><td class="num">3.9 ms</td><td class="num">4.7 ms</td></tr>
-          </tbody>
-        </table>
+      <div class="support-actions">
+        <a class="btn btn-support btn-lg" href="https://github.com/sponsors/blagojsk">
+          <svg class="heart" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M8 14S2 10 2 6.4a3 3 0 0 1 6-1.6 3 3 0 0 1 6 1.6C14 10 8 14 8 14Z"/></svg>Sponsor on GitHub</a>
+        <a class="btn btn-lg" href="https://github.com/blagojsk/ginkgo">Star the repo</a>
       </div>
-      <p class="note">Search is lexical: English full-text with a trigram fallback for typos. Semantic search with
-        pgvector is on the roadmap.</p>
-    </section>
-
-    <section id="run">
-      <h2>Run it</h2>
-      <div class="code">
-        <button class="copy" type="button" data-copy="run-cmd">Copy</button>
-        <pre id="run-cmd"><code>git clone https://github.com/blagojsk/ginkgo && cd ginkgo
-make test       # Postgres 18 in Docker, integration tests
-GINKGO_DATABASE_URL=postgres://postgres:ginkgo@localhost:55432/ginkgo?sslmode=disable \
-  go run ./cmd/ginkgod serve</code></pre>
-      </div>
-      <p class="note">Set <code>GINKGO_ADMIN_TOKEN</code> (32+ characters) to enable the admin UI at
-        <code>/admin</code>: per-layer charts, a tag graph, organizations, members and API keys.</p>
     </section>
   </main>
 
   <footer>
     <span>ginkgo is MIT licensed.</span>
-    <a href="https://github.com/blagojsk/ginkgo">github.com/blagojsk/ginkgo</a>
+    <nav>
+      <a href="https://github.com/blagojsk/ginkgo#readme">Docs</a>
+      <a href="https://github.com/blagojsk/ginkgo">GitHub</a>
+      <a href="https://github.com/sponsors/blagojsk">Sponsor</a>
+    </nav>
   </footer>
 
   <script src="site.js" defer></script>
