@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ginkgo · long-term memory for AI agents</title>
+  <meta name="description"
+    content="A Go and PostgreSQL memory server for AI agents, with layered memory for people and organizations.">
+  <link rel="icon" href="leaf.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="./"><img src="leaf.svg" alt="" width="26" height="26"><span>ginkgo</span></a>
+    <nav>
+      <a href="#layers">How it works</a>
+      <a href="#connect">Connect</a>
+      <a href="https://github.com/blagojsk/ginkgo#readme">Docs</a>
+      <a class="btn" href="https://github.com/blagojsk/ginkgo">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <h1>Long-term memory for AI agents.</h1>
+      <p class="lede">One Go binary on PostgreSQL. Your agents remember, recall and forget over MCP in about a
+        millisecond, with memory layered for you, your team and your organization.</p>
+      <div class="actions">
+        <a class="btn btn-primary" href="#connect">Connect an agent</a>
+        <a class="btn" href="https://github.com/blagojsk/ginkgo#readme">Read the docs</a>
+      </div>
+      <ul class="facts">
+        <li><strong>MCP + HTTP</strong><span>Six tools, one JSON API</span></li>
+        <li><strong>~1 ms</strong><span>Typical read and write</span></li>
+        <li><strong>4 layers</strong><span>Isolation, inheritance, precedence</span></li>
+        <li><strong>MIT</strong><span>Self-hosted, one binary</span></li>
+      </ul>
+    </section>
+
+    <section id="layers">
+      <h2>Memory in layers</h2>
+      <p class="section-lede">Every memory lives in one layer. Agents look up the stack, never down: a workspace sees
+        the organization, but the organization never sees your notes.</p>
+      <div class="layers-wrap">
+        <ol class="stack" aria-label="Layers from highest to lowest precedence">
+          <li class="layer l-uws">
+            <span class="swatch" aria-hidden="true"></span>
+            <div><strong>user@workspace</strong><span>Your notes inside one project</span></div>
+            <em>Only you</em>
+          </li>
+          <li class="layer l-ws">
+            <span class="swatch" aria-hidden="true"></span>
+            <div><strong>workspace</strong><span>Shared by the project's members</span></div>
+            <em>Members</em>
+          </li>
+          <li class="layer l-user">
+            <span class="swatch" aria-hidden="true"></span>
+            <div><strong>user</strong><span>Your preferences, everywhere</span></div>
+            <em>Only you</em>
+          </li>
+          <li class="layer l-org">
+            <span class="swatch" aria-hidden="true"></span>
+            <div><strong>org</strong><span>Rules for the whole organization</span></div>
+            <em>Every member</em>
+          </li>
+        </ol>
+        <div class="rules">
+          <div class="rule">
+            <h3>Isolation</h3>
+            <p>Nobody reads another user's personal layers, org owners included.</p>
+          </div>
+          <div class="rule">
+            <h3>Inheritance</h3>
+            <p>A recall from a project searches everything visible from there, in one query.</p>
+          </div>
+          <div class="rule">
+            <h3>Precedence</h3>
+            <p>The same key higher in the stack wins: your workspace's <code>code-style.indent</code> overrides the
+              org's.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="connect">
+      <h2>Connect an agent</h2>
+      <p class="section-lede">Run the server, issue a key, then add it to Claude Code once per project.</p>
+      <div class="code">
+        <button class="copy" type="button" data-copy="mcp-cmd">Copy</button>
+        <pre id="mcp-cmd"><code>claude mcp add --transport http ginkgo https://memory.example.com/mcp \
+  --header "Authorization: Bearer gk_..." \
+  --header "X-Ginkgo-Workspace: acme/payments"</code></pre>
+      </div>
+      <p class="tools-line">Tools: <code>remember</code> <code>recall</code> <code>get_memory</code>
+        <code>update_memory</code> <code>promote_memory</code> <code>forget</code></p>
+      <p><a class="more" href="https://github.com/blagojsk/ginkgo#readme">Setup, HTTP API, admin UI and deploy guide
+        on GitHub &rarr;</a></p>
+    </section>
+
+    <section id="support" class="support">
+      <div>
+        <h2>Open source, MIT licensed</h2>
+        <p>Star the repo to follow along, or open an issue with what your agents need to remember.</p>
+      </div>
+      <div class="support-actions">
+        <a class="btn btn-primary btn-lg" href="https://github.com/blagojsk/ginkgo">Star on GitHub</a>
+        <a class="btn btn-lg" href="https://github.com/blagojsk/ginkgo/issues">Open an issue</a>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <span>ginkgo is MIT licensed.</span>
+    <nav>
+      <a href="https://github.com/blagojsk/ginkgo#readme">Docs</a>
+      <a href="https://github.com/blagojsk/ginkgo">GitHub</a>
+    </nav>
+  </footer>
+
+  <script src="site.js" defer></script>
+</body>
+</html>
