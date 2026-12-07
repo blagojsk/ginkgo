@@ -319,8 +319,11 @@ func TestRefusals(t *testing.T) {
 		}
 	}
 
+	// Bounded, so a serve that started after all fails the test rather than hanging it.
+	bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	env["GINKGO_ADMIN_TOKEN"] = "short"
-	if r := run(ctx, env, "serve"); r.code != 1 || !strings.Contains(r.stderr, "at least") {
+	if r := run(bounded, env, "serve"); r.code != 1 || !strings.Contains(r.stderr, "at least") {
 		t.Errorf("short admin token: %+v", r)
 	}
 	// Without GINKGO_ADDR serve takes 127.0.0.1:8090; hold it, so it fails there.
@@ -328,13 +331,14 @@ func TestRefusals(t *testing.T) {
 	if ln, err := net.Listen("tcp", "127.0.0.1:8090"); err == nil {
 		defer ln.Close()
 	}
-	if r := run(ctx, env, "serve"); r.code != 1 || !strings.Contains(r.stderr, "127.0.0.1:8090") {
+	if r := run(bounded, env, "serve"); r.code != 1 || !strings.Contains(r.stderr, "127.0.0.1:8090") {
 		t.Errorf("default address taken: %+v", r)
 	}
 }
 
 func TestKeyList(t *testing.T) {
 	env, ctx := dbEnv(t), context.Background()
+	start := time.Now()
 	for _, args := range [][]string{{"migrate"}, {"org", "create", "acme"}, {"user", "create", "ana"},
 		{"key", "create", "acme", "ci"}} {
 		if r := run(ctx, env, args...); r.code != 0 {
@@ -347,7 +351,8 @@ func TestKeyList(t *testing.T) {
 	}
 	r = run(ctx, env, "key", "list")
 	lines := strings.Split(strings.TrimSpace(r.stdout), "\n")
-	today := time.Now().Format(time.DateOnly)
+	// The keys were made today, or yesterday if the test ran over midnight.
+	today := "(" + start.Format(time.DateOnly) + "|" + time.Now().Format(time.DateOnly) + ")"
 	if r.code != 0 || len(lines) != 3 || !strings.HasPrefix(lines[0], "ID") ||
 		!regexp.MustCompile(`acme +org +ci +`+today+` +active$`).MatchString(lines[1]) ||
 		!regexp.MustCompile(`@ana +user +laptop +`+today+` +revoked `+today+`$`).MatchString(lines[2]) {
