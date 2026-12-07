@@ -62,6 +62,4 @@ mkdir -p logs && make check > logs/check.log 2>&1
 
 ## Not yet done (2026-12-07)
 
-- `.github/workflows/release.yml` builds a release from a `v*` tag on `main`, with `SHA256SUMS`, but
-  `deploy/deploy.sh` still builds on the operator's machine: have the host fetch and verify a published release.
 - `.github/workflows/ci.yml` runs the tests on GitHub; the local gate is the one that counts.
