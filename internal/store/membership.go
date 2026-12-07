@@ -2,12 +2,14 @@ package store
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/blagojsk/ginkgo/internal/apperr"
 	"github.com/blagojsk/ginkgo/internal/db"
 )
 
@@ -159,4 +161,32 @@ func (s *Store) Me(ctx context.Context, p *Principal) (*MeInfo, error) {
 		me.Workspaces[w.path()] = w.role
 	}
 	return me, nil
+}
+
+// WhoAmI describes the caller from the workspace context ref. Like any read,
+// it never creates the personal workspace it names.
+func (s *Store) WhoAmI(ctx context.Context, p *Principal, ref string) (*WhoAmI, error) {
+	me, err := s.Me(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	who := &WhoAmI{Caller: p, Orgs: me.Orgs, Workspaces: me.Workspaces, WritableLayers: []string{}}
+	if !p.isUser() {
+		who.Orgs, who.Workspaces = map[string]string{}, map[string]string{}
+	}
+	w, err := s.resolveWorkspace(ctx, p, ref, false)
+	if refused, ok := errors.AsType[*apperr.Error](err); ok {
+		who.WorkspaceError = refused // nothing can be written from an unusable context
+		return who, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if w != nil {
+		who.Workspace = &w.path
+	}
+	if who.WritableLayers, err = s.writableLayers(ctx, p, w); err != nil {
+		return nil, err
+	}
+	return who, nil
 }

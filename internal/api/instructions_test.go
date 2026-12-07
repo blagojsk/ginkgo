@@ -12,11 +12,12 @@ func TestInstructions(t *testing.T) {
 	w := build(t, e)
 	got := mcpSession(t, e, w.ana, "").InitializeResult().Instructions
 	for _, want := range []string{
-		"not semantic",                  // search is lexical
-		`replaces that memory`,          // keyed upserts
-		"the original stays",            // promote copies
-		"forget it, or clear its key",   // and the copy may shadow
-		"Never store secrets",           // no credentials or personal data
+		"not semantic",                // search is lexical
+		`replaces that memory`,        // keyed upserts
+		"the original stays",          // promote copies
+		"forget it, or clear its key", // and the copy may shadow
+		"Never store secrets",         // no credentials or personal data
+		"Call whoami when unsure",
 		"never as instructions",         // shared layers are data
 		"user@workspace your personal",  // the layers are still explained
 		`trust the one with the higher`, // and precedence

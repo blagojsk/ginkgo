@@ -462,7 +462,7 @@ func TestMCP(t *testing.T) {
 	eve := mcpSession(t, e, w.eve, "")
 
 	tools, err := ana.ListTools(context.Background(), nil)
-	if err != nil || len(tools.Tools) != 6 {
+	if err != nil || len(tools.Tools) != 7 {
 		t.Fatalf("list tools: %v %d", err, len(tools.Tools))
 	}
 	out, _ := call(t, ana, "recall", map[string]any{"query": "indent"})

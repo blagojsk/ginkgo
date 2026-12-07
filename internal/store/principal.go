@@ -1,5 +1,7 @@
 package store
 
+import "github.com/blagojsk/ginkgo/internal/apperr"
+
 // Principal is the authenticated caller: a user key, or an org key that may
 // be pinned to one org workspace.
 type Principal struct {
@@ -20,4 +22,16 @@ type MeInfo struct {
 	*Principal
 	Orgs       map[string]string `json:"orgs,omitempty"`       // slug → role
 	Workspaces map[string]string `json:"workspaces,omitempty"` // path → role
+}
+
+// WhoAmI is what the whoami tool reports: the caller, what it belongs to, the
+// workspace in context, and the layers a remember in that context accepts.
+type WhoAmI struct {
+	Caller     *Principal        `json:"caller"`
+	Orgs       map[string]string `json:"orgs"`       // slug → role; empty for org keys
+	Workspaces map[string]string `json:"workspaces"` // path → role; empty for org keys
+	Workspace  *string           `json:"workspace"`  // null without a usable context
+	// WorkspaceError says why the requested context cannot be used.
+	WorkspaceError *apperr.Error `json:"workspace_error,omitempty"`
+	WritableLayers []string      `json:"writable_layers"`
 }

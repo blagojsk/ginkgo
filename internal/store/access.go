@@ -13,6 +13,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 
@@ -285,6 +286,36 @@ func (s *Store) writeTarget(ctx context.Context, p *Principal, layer string, w *
 	}
 	return nil, invalid("layer must be one of org, user, workspace, user@workspace",
 		apperr.Details{"field": "layer", "reason": "unknown", "value": layer})
+}
+
+// writableLayers lists, lowest first, the layers writeTarget accepts from w.
+// Outside an org workspace a user names the org to write its layer, so org
+// counts when the user administers any.
+func (s *Store) writableLayers(ctx context.Context, p *Principal, w *wsContext) ([]string, error) {
+	org := ""
+	if p.isUser() && (w == nil || w.personal) {
+		mb, err := s.membership(ctx, p.UserID)
+		if err != nil {
+			return nil, err
+		}
+		for _, o := range mb.orgs {
+			if o.role == "owner" || o.role == "admin" {
+				org = o.slug
+			}
+		}
+	}
+	layers := []string{}
+	for _, layer := range []string{LayerOrg, LayerUser, LayerWorkspace, LayerUserWorkspace} {
+		_, err := s.writeTarget(ctx, p, layer, w, org)
+		if _, refused := errors.AsType[*apperr.Error](err); refused {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		layers = append(layers, layer)
+	}
+	return layers, nil
 }
 
 func (s *Store) orgTarget(ctx context.Context, p *Principal, w *wsContext, orgSlug string) (*target, error) {
