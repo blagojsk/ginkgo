@@ -34,4 +34,7 @@ type WhoAmI struct {
 	// WorkspaceError says why the requested context cannot be used.
 	WorkspaceError *apperr.Error `json:"workspace_error,omitempty"`
 	WritableLayers []string      `json:"writable_layers"`
+	// WritableOrgs names the orgs a remember with layer org may pass as org,
+	// when no org workspace is in context to imply one.
+	WritableOrgs []string `json:"writable_orgs,omitempty"`
 }

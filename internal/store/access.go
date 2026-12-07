@@ -14,6 +14,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -271,32 +272,42 @@ func (s *Store) writeTarget(ctx context.Context, p *Principal, layer string, w *
 
 // writableLayers lists, lowest first, the layers writeTarget accepts from w.
 // Outside an org workspace a user names the org to write its layer, so org
-// counts when the user administers any.
-func (s *Store) writableLayers(ctx context.Context, p *Principal, w *wsContext) ([]string, error) {
-	org := ""
-	if p.isUser() && (w == nil || w.personal) {
+// counts when the user administers any; orgs then names the ones it may be.
+func (s *Store) writableLayers(ctx context.Context, p *Principal, w *wsContext) (layers, orgs []string, err error) {
+	outside := w == nil || w.personal
+	if !p.isUser() {
+		orgs = []string{p.OrgSlug}
+	} else if outside {
 		mb, err := s.membership(ctx, p.UserID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, o := range mb.orgs {
 			if o.role == "owner" || o.role == "admin" {
-				org = o.slug
+				orgs = append(orgs, o.slug)
 			}
 		}
+		slices.Sort(orgs)
 	}
-	layers := []string{}
+	org := ""
+	if len(orgs) > 0 {
+		org = orgs[0]
+	}
+	layers = []string{}
 	for _, layer := range []string{LayerOrg, LayerUser, LayerWorkspace, LayerUserWorkspace} {
 		_, err := s.writeTarget(ctx, p, layer, w, org)
 		if _, refused := errors.AsType[*apperr.Error](err); refused {
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		layers = append(layers, layer)
 	}
-	return layers, nil
+	if !outside || !slices.Contains(layers, LayerOrg) {
+		orgs = nil
+	}
+	return layers, orgs, nil
 }
 
 func (s *Store) orgTarget(ctx context.Context, p *Principal, w *wsContext, orgSlug string) (*target, error) {

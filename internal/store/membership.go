@@ -195,7 +195,7 @@ func (s *Store) WhoAmI(ctx context.Context, p *Principal, ref string) (*WhoAmI, 
 	if w != nil {
 		who.Workspace = &w.path
 	}
-	if who.WritableLayers, err = s.writableLayers(ctx, p, w); err != nil {
+	if who.WritableLayers, who.WritableOrgs, err = s.writableLayers(ctx, p, w); err != nil {
 		return nil, err
 	}
 	return who, nil

@@ -38,18 +38,22 @@ func TestWhoAmI(t *testing.T) {
 		{"no context: org admins may still write the org layer", w.ana, "", nil, map[string]any{
 			"caller": caller(w.ana), "orgs": map[string]any{"acme": "owner"},
 			"workspaces": map[string]any{"acme/payments": "writer", "~/notes": "writer"}, "workspace": nil,
-			"writable_layers": []any{"org", "user"}, "version": "test"}},
+			"writable_layers": []any{"org", "user"}, "writable_orgs": []any{"acme"}, "version": "test"}},
 		{"a personal workspace not created yet", w.ana, "", map[string]any{"workspace": "~/new"}, map[string]any{
 			"caller": caller(w.ana), "orgs": map[string]any{"acme": "owner"},
 			"workspaces": map[string]any{"acme/payments": "writer", "~/notes": "writer"}, "workspace": "~/new",
-			"writable_layers": []any{"org", "user", "user@workspace"}, "version": "test"}},
+			"writable_layers": []any{"org", "user", "user@workspace"}, "writable_orgs": []any{"acme"},
+			"version": "test"}},
 		{"a workspace the caller is not in", w.cat, "acme/web", nil, map[string]any{
 			"caller": caller(w.cat), "orgs": map[string]any{"acme": "member"},
 			"workspaces": map[string]any{"acme/payments": "reader"}, "workspace": nil, "workspace_error": acmeWeb,
 			"writable_layers": []any{}, "version": "test"}},
 		{"org key", w.acme, "", nil, map[string]any{
 			"caller": caller(w.acme), "orgs": map[string]any{}, "workspaces": map[string]any{}, "workspace": nil,
-			"writable_layers": []any{"org"}, "version": "test"}},
+			"writable_layers": []any{"org"}, "writable_orgs": []any{"acme"}, "version": "test"}},
+		{"pinned key without a context", w.payKey, "", nil, map[string]any{
+			"caller": caller(w.payKey), "orgs": map[string]any{}, "workspaces": map[string]any{}, "workspace": nil,
+			"writable_layers": []any{}, "version": "test"}},
 		{"pinned key in its workspace", w.payKey, "acme/payments", nil, map[string]any{
 			"caller": caller(w.payKey), "orgs": map[string]any{}, "workspaces": map[string]any{},
 			"workspace": "acme/payments", "writable_layers": []any{"workspace"}, "version": "test"}},
@@ -66,6 +70,19 @@ func TestWhoAmI(t *testing.T) {
 		}
 		if text := res.Content[0].(*mcp.TextContent).Text; !strings.Contains(text, `"writable_layers"`) {
 			t.Errorf("%s: text content %s", c.name, text)
+		}
+	}
+
+	// With two orgs to administer, both are named; in an org workspace, the
+	// workspace's org is implied.
+	ctx := context.Background()
+	must(t, func() error { _, err := e.st.CreateOrg(ctx, "globex", ""); return err }())
+	must(t, e.st.SetOrgMember(ctx, "globex", "ana", "admin"))
+	for ws, want := range map[string]any{"": []any{"acme", "globex"}, "acme/payments": nil} {
+		res, err := mcpSession(t, e, w.ana, ws).CallTool(ctx, &mcp.CallToolParams{Name: "whoami"})
+		must(t, err)
+		if got := roundTrip(t, res.StructuredContent).(map[string]any)["writable_orgs"]; !reflect.DeepEqual(got, want) {
+			t.Errorf("writable_orgs in %q: %v", ws, got)
 		}
 	}
 

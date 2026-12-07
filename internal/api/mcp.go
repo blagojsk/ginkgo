@@ -181,7 +181,8 @@ func (s *Server) addTools(srv *mcp.Server) {
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "whoami", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 		Description: "Who you act as, the orgs and workspaces you belong to, the workspace in context, " +
-			"and the layers remember accepts there."},
+			"and the layers remember accepts there. Outside an org workspace, writable_orgs names the orgs " +
+			"whose layer you may write: pass one as org."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in workspaceIn) (*mcp.CallToolResult, any, error) {
 			who, err := s.Store.WhoAmI(ctx, caller(req), workspace(req, in.Workspace))
 			return s.toolResult(whoami{who, s.Version}, err)
