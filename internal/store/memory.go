@@ -29,12 +29,12 @@ type Memory struct {
 	Tags       []string        `json:"tags"`
 	Metadata   json.RawMessage `json:"metadata"`
 	Author     string          `json:"author,omitempty"`
-	// PromotedBy names who copied the memory here with promote; Author stays
-	// the original's.
-	PromotedBy string    `json:"promoted_by,omitempty"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
-	Score      *float64  `json:"score,omitempty"`
+	// PromotedFrom is the id of the memory this one was promoted from, while
+	// that one exists. It says nothing of who wrote that one.
+	PromotedFrom *string   `json:"promoted_from,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+	Score        *float64  `json:"score,omitempty"`
 	// Replaced is set only on what a write returns: whether it replaced a
 	// memory with the same key in the same scope.
 	Replaced *bool `json:"replaced,omitempty"`

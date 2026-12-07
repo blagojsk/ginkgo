@@ -172,8 +172,8 @@ func (s *Server) addTools(srv *mcp.Server) {
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "promote_memory",
 		Description: "Copy a memory into another layer, e.g. your workspace note into the shared workspace layer. " +
-			`The original stays and the copy keeps its author; "replaced" says whether it replaced a memory with ` +
-			`the same key there.`},
+			`The original stays; the copy is yours, and "promoted_from" names the original. "replaced" says ` +
+			`whether it replaced a memory with the same key there.`},
 		func(ctx context.Context, req *mcp.CallToolRequest, in promoteIn) (*mcp.CallToolResult, any, error) {
 			return s.toolResult(s.Store.Promote(ctx, caller(req), in.ID, in.Layer, workspace(req, in.Workspace), in.Org))
 		})

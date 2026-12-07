@@ -53,7 +53,7 @@ func (s *Store) querySet(ctx context.Context, p *Principal, q Query) (scopeSet, 
 		ss, err = s.reachable(ctx, p, false)
 	} else {
 		var w *wsContext
-		if w, err = s.resolveWorkspace(ctx, p, q.Workspace, false); err == nil {
+		if w, err = s.resolveWorkspace(ctx, p, q.Workspace); err == nil {
 			ss, err = s.readable(ctx, p, w)
 		}
 	}

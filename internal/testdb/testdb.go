@@ -10,6 +10,7 @@ import (
 	"os"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -61,6 +62,21 @@ func Reset(t testing.TB, pool *pgxpool.Pool) {
 	Must(t, err)
 }
 
+// WaitForLock returns once some query in this database waits on a lock, so a
+// test can release it knowing the race it set up is under way.
+func WaitForLock(t testing.TB, pool *pgxpool.Pool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		var waiting bool
+		Must(t, pool.QueryRow(context.Background(), `SELECT EXISTS (SELECT FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waiting))
+		if waiting {
+			return
+		}
+	}
+	t.Fatal("no query waited on a lock within 10s")
+}
+
 // Must stops the test on err.
 func Must(t testing.TB, err error) {
 	t.Helper()
@@ -97,8 +113,10 @@ func (tracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {
 
 // Sweep runs op once with each of its queries failing in turn, then once
 // cleanly, and reports an error that was swallowed, replaced or never cleared.
-// It returns how many queries the clean run made.
-func Sweep(t testing.TB, op func(ctx context.Context) error) int {
+// After each failed run it calls check, if given, with the failed query's
+// number, to look at what the failure left behind. It returns how many
+// queries the clean run made.
+func Sweep(t testing.TB, op func(ctx context.Context) error, check ...func(failed int)) int {
 	t.Helper()
 	for n := 1; ; n++ {
 		ctx := FailAt(context.Background(), n)
@@ -112,6 +130,9 @@ func Sweep(t testing.TB, op func(ctx context.Context) error) int {
 		if !errors.Is(err, context.Canceled) {
 			t.Errorf("query %d failed, but the call returned %v", n, err)
 			return n
+		}
+		for _, c := range check {
+			c(n)
 		}
 	}
 }

@@ -58,5 +58,4 @@ coverage). `make quick` alone while working; `make test` and `make bench` reuse 
 
 - `.github/workflows/release.yml` builds a release from a `v*` tag on `main`, with `SHA256SUMS`, but
   `deploy/deploy.sh` still builds on the operator's machine: have the host fetch and verify a published release.
-- Copies promoted before migration 0002 still name the promoter as their author; there is no backfill.
 - `.github/workflows/ci.yml` runs the tests on GitHub; the local gate is the one that counts.

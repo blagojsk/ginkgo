@@ -184,7 +184,7 @@ func (s *Store) WhoAmI(ctx context.Context, p *Principal, ref string) (*WhoAmI, 
 	if !p.isUser() {
 		who.Orgs, who.Workspaces = map[string]string{}, map[string]string{}
 	}
-	w, err := s.resolveWorkspace(ctx, p, ref, false)
+	w, err := s.resolveWorkspace(ctx, p, ref)
 	if refused, ok := errors.AsType[*apperr.Error](err); ok {
 		who.WorkspaceError = refused // nothing can be written from an unusable context
 		return who, nil

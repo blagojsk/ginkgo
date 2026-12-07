@@ -17,8 +17,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/blagojsk/ginkgo/internal/apperr"
 )
 
@@ -66,9 +64,9 @@ type wsContext struct {
 }
 
 // resolveWorkspace checks the caller may use ref as context. A user's
-// personal workspace is created on first write; reading one that doesn't
-// exist yet just finds nothing in it.
-func (s *Store) resolveWorkspace(ctx context.Context, p *Principal, ref string, create bool) (*wsContext, error) {
+// personal workspace that doesn't exist yet resolves without an id: reading
+// it finds nothing, and the first write creates it.
+func (s *Store) resolveWorkspace(ctx context.Context, p *Principal, ref string) (*wsContext, error) {
 	path, err := normWorkspace(ref)
 	if err != nil || path == "" {
 		return nil, err
@@ -90,43 +88,26 @@ func (s *Store) resolveWorkspace(ctx context.Context, p *Principal, ref string, 
 		return nil, forbidden("not a member of workspace "+path,
 			apperr.Details{"reason": "not_member", "workspace": path})
 	}
-	if !create {
-		return &wsContext{path: path, personal: true, role: "writer"}, nil
-	}
-	id, err := s.createPersonalWorkspace(ctx, p.UserID, strings.TrimPrefix(path, "~/"))
-	if err != nil {
-		return nil, err
-	}
-	return &wsContext{id: id, path: path, personal: true, role: "writer"}, nil
+	return &wsContext{path: path, personal: true, role: "writer"}, nil
 }
 
-// createPersonalWorkspace returns the id of the user's workspace, creating it
-// if need be. Only a creation is announced; finding it already there means
-// just this process's cache was stale.
-func (s *Store) createPersonalWorkspace(ctx context.Context, userID, slug string) (string, error) {
-	var id string
-	err := s.changeAccess(ctx, func(tx pgx.Tx) (string, error) {
-		var created bool
-		err := tx.QueryRow(ctx, `
-			WITH ins AS (INSERT INTO workspaces (owner_user_id, slug) VALUES ($1::uuid, $2)
-			             ON CONFLICT (owner_user_id, slug) WHERE owner_user_id IS NOT NULL DO NOTHING RETURNING id)
-			SELECT id::text, true FROM ins
-			UNION ALL SELECT id::text, false FROM workspaces WHERE owner_user_id = $1::uuid AND slug = $2
-			LIMIT 1`, userID, slug).Scan(&id, &created)
-		if isCheckViolation(err) {
-			return "", invalid("workspace names use lowercase letters, digits, '.', '_' and '-'",
-				field("workspace", "malformed"))
-		}
-		if err != nil || !created {
-			return "", err
-		}
-		return userID, nil
-	})
-	if err != nil {
-		return "", err
+// personalWorkspace returns the id of the user's workspace, creating it if
+// need be, and whether it did.
+func personalWorkspace(ctx context.Context, q rowQuerier, userID, slug string) (id string, created bool, err error) {
+	err = q.QueryRow(ctx, `
+		WITH existing AS (SELECT id FROM workspaces WHERE owner_user_id = $1::uuid AND slug = $2),
+		added AS (
+			-- DO UPDATE, unlike DO NOTHING, also returns a row a racing first write just committed.
+			INSERT INTO workspaces (owner_user_id, slug) SELECT $1::uuid, $2 WHERE NOT EXISTS (SELECT FROM existing)
+			ON CONFLICT (owner_user_id, slug) WHERE owner_user_id IS NOT NULL DO UPDATE SET slug = EXCLUDED.slug
+			RETURNING id, old.id IS NULL AS created)
+		SELECT id::text, false FROM existing UNION ALL SELECT id::text, created FROM added`,
+		userID, slug).Scan(&id, &created)
+	if isCheckViolation(err) {
+		return "", false, invalid("workspace names use lowercase letters, digits, '.', '_' and '-'",
+			field("workspace", "malformed"))
 	}
-	s.cache.evict(userID)
-	return id, nil
+	return id, created, err
 }
 
 // scopeSet is a set of scopes, expressed by owner ids rather than scope ids
