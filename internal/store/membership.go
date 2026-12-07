@@ -42,27 +42,35 @@ type membership struct {
 type accessCache struct {
 	mu  sync.Mutex
 	m   map[string]*membership
+	gen uint64 // counts invalidations
 	now func() time.Time
 }
 
-func (c *accessCache) get(userID string) *membership {
+// get returns the cached membership, if fresh, and the generation to hand
+// put after looking it up.
+func (c *accessCache) get(userID string) (*membership, uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if mb := c.m[userID]; mb != nil && c.now().Before(mb.expires) {
-		return mb
+		return mb, c.gen
 	}
-	return nil
+	return nil, c.gen
 }
 
-func (c *accessCache) put(userID string, mb *membership) {
+// put caches mb unless an invalidation came after the lookup: mb may predate it.
+func (c *accessCache) put(userID string, mb *membership, gen uint64) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	if gen != c.gen {
+		return
+	}
 	c.m[userID] = mb
-	c.mu.Unlock()
 }
 
 func (c *accessCache) evict(userID string) {
 	c.mu.Lock()
 	delete(c.m, userID)
+	c.gen++
 	c.mu.Unlock()
 }
 
@@ -70,6 +78,7 @@ func (c *accessCache) evict(userID string) {
 func (s *Store) InvalidateAccess() {
 	s.cache.mu.Lock()
 	clear(s.cache.m)
+	s.cache.gen++
 	s.cache.mu.Unlock()
 }
 
@@ -102,7 +111,8 @@ func (s *Store) changeAccess(ctx context.Context, write func(tx pgx.Tx) (userID 
 }
 
 func (s *Store) membership(ctx context.Context, userID string) (*membership, error) {
-	if mb := s.cache.get(userID); mb != nil {
+	mb, gen := s.cache.get(userID)
+	if mb != nil {
 		return mb, nil
 	}
 	type row struct {
@@ -129,7 +139,7 @@ func (s *Store) membership(ctx context.Context, userID string) (*membership, err
 	if err != nil {
 		return nil, err
 	}
-	mb := &membership{orgs: map[string]orgMember{}, ws: map[string]wsMember{}, byPath: map[string]wsMember{},
+	mb = &membership{orgs: map[string]orgMember{}, ws: map[string]wsMember{}, byPath: map[string]wsMember{},
 		expires: s.cache.now().Add(MembershipTTL)}
 	for _, x := range rs {
 		if x.kind == "org" {
@@ -139,7 +149,7 @@ func (s *Store) membership(ctx context.Context, userID string) (*membership, err
 		mb.ws[x.id] = x.wsMember
 		mb.byPath[x.path()] = x.wsMember
 	}
-	s.cache.put(userID, mb)
+	s.cache.put(userID, mb, gen)
 	return mb, nil
 }
 

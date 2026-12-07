@@ -42,6 +42,7 @@ type Auth struct {
 
 	mu        sync.RWMutex
 	cache     map[[32]byte]cached
+	gen       uint64 // counts invalidations
 	maxCached int
 }
 
@@ -62,12 +63,9 @@ func (a *Auth) Verify(ctx context.Context, key string) (*store.Principal, error)
 		return nil, errUnauthorized
 	}
 	h := hash(key)
-	now := a.now()
-	a.mu.RLock()
-	c, ok := a.cache[h]
-	a.mu.RUnlock()
-	if ok && now.Before(c.expires) {
-		return c.p, nil
+	hit, gen := a.lookup(h)
+	if hit != nil {
+		return hit, nil
 	}
 	var p store.Principal
 	var userID, handle, orgID, orgSlug, wsID, wsSlug *string
@@ -96,13 +94,32 @@ func (a *Auth) Verify(ctx context.Context, key string) (*store.Principal, error)
 	if wsSlug != nil {
 		p.Workspace = p.OrgSlug + "/" + *wsSlug
 	}
+	a.put(h, &p, gen)
+	return &p, nil
+}
+
+// lookup returns the cached principal, if fresh, and the generation to hand
+// put after looking it up.
+func (a *Auth) lookup(h [32]byte) (*store.Principal, uint64) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if c, ok := a.cache[h]; ok && a.now().Before(c.expires) {
+		return c.p, a.gen
+	}
+	return nil, a.gen
+}
+
+// put caches p unless an invalidation came after the lookup: p may predate it.
+func (a *Auth) put(h [32]byte, p *store.Principal, gen uint64) {
 	a.mu.Lock()
+	defer a.mu.Unlock()
+	if gen != a.gen {
+		return
+	}
 	if len(a.cache) >= a.maxCached {
 		clear(a.cache)
 	}
-	a.cache[h] = cached{p: &p, expires: now.Add(CacheTTL)}
-	a.mu.Unlock()
-	return &p, nil
+	a.cache[h] = cached{p: p, expires: a.now().Add(CacheTTL)}
 }
 
 // keyRevoked prefixes the id of a revoked key, in an announcement on db.Channel.
@@ -119,12 +136,14 @@ func (a *Auth) Invalidate(payload string) {
 func (a *Auth) InvalidateAll() {
 	a.mu.Lock()
 	clear(a.cache)
+	a.gen++
 	a.mu.Unlock()
 }
 
 func (a *Auth) evict(keyID string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.gen++
 	for h, c := range a.cache {
 		if c.p.KeyID == keyID {
 			delete(a.cache, h)
