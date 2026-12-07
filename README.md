@@ -205,15 +205,18 @@ database password.
 # Once per host
 make provision DEPLOY_HOST=<ssh-host> DOMAIN=memory.example.com
 # Every release
-make deploy DEPLOY_HOST=<ssh-host>
+make deploy DEPLOY_HOST=<ssh-host> VERSION=v0.2.0
 make admin     DEPLOY_HOST=<ssh-host> CMD="org create acme"
 make key       DEPLOY_HOST=<ssh-host> OWNER=@ana NAME=laptop
 ```
 
-`deploy` refuses a dirty tree, builds a static linux/amd64 binary and runs `ginkgod migrate` with it before the
-swap, aborting if that fails. It then swaps the binary in and checks that `/version`, on the `GINKGO_ADDR` from the
-service's env file, answers with the new build. If not, it rolls back to the previous binary, which it keeps only
-once that binary has served healthily, and checks that one too; migrations are expand-only, so the schema stays.
+`deploy` installs a published release. The host downloads the binary for its architecture and `SHA256SUMS` from
+the GitHub release, refuses it unless the checksum matches and the binary reports that version built from a clean
+tree, and runs `ginkgod migrate` with it before the swap, aborting if that fails. It then swaps the binary in and
+checks that `/version`, on the `GINKGO_ADDR` from the service's env file, answers with the new build. If not, it rolls
+back to the previous binary, which it keeps only once that binary has served healthily, and checks that one too;
+migrations are expand-only, so the schema stays. The checksum file comes from the same release as the binary, so it
+proves an intact download, not who built it; the tag rules on GitHub are what guard that.
 
 Pushing a `v*` tag on `main` makes `.github/workflows/release.yml` publish static linux amd64 and arm64 binaries with
 `SHA256SUMS`.

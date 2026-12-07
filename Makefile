@@ -93,7 +93,7 @@ provision:
 	ssh $(DEPLOY_HOST) 'bash /tmp/ginkgo-deploy/provision.sh $(DOMAIN)'
 
 deploy:
-	DEPLOY_HOST=$(DEPLOY_HOST) deploy/deploy.sh
+	DEPLOY_HOST=$(DEPLOY_HOST) VERSION=$(VERSION) deploy/deploy.sh
 
 # make key DEPLOY_HOST=host OWNER=@ana NAME=laptop   (OWNER: @user, org or org/workspace)
 key:

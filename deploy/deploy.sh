@@ -1,37 +1,63 @@
 #!/usr/bin/env bash
-# Build a linux/amd64 binary, migrate the database with it, then swap it in on
-# the host, keeping the last binary that passed a health check for rollback.
-# Rolls back by itself if the new binary fails its health check. Usage (from
-# the repo root):
+# Install a published release on the host: the host downloads the binary for
+# its architecture and SHA256SUMS from the GitHub release, verifies both the
+# checksum and the version the binary reports, migrates the database with it,
+# then swaps it in, keeping the last binary that passed a health check for
+# rollback. Rolls back by itself if the new binary fails its health check.
+# Usage (from the repo root):
 #
-#   DEPLOY_HOST=my-ssh-alias deploy/deploy.sh
+#   DEPLOY_HOST=my-ssh-alias VERSION=v0.2.0 deploy/deploy.sh
 #
 # Rolling back only the binary is sound because migrations are expand-only
 # (CLAUDE.md): the previous release runs on the migrated schema.
 set -euo pipefail
 
 HOST="${DEPLOY_HOST:?set DEPLOY_HOST to the SSH host to deploy to}"
-OUT="$(mktemp -d)"
-trap 'rm -rf "$OUT"' EXIT
-
-# The toolchain stamps the version from git: the tag, the revision, and
-# whether the tree was dirty. A dirty build could not be traced to a commit.
-CGO_ENABLED=0 GOOS=linux GOARCH="${GOARCH:-amd64}" \
-  go build -trimpath -ldflags "-s -w" -o "$OUT/ginkgod" ./cmd/ginkgod
-if ! go version -m "$OUT/ginkgod" | grep -qxF $'\tbuild\tvcs.modified=false'; then
-  echo "refusing to deploy a build of a dirty or untracked tree; commit first" >&2
+VERSION="${VERSION:?set VERSION to a published release tag, e.g. v0.2.0 (gh release list)}"
+REPO="${GINKGO_REPO:-blagojsk/ginkgo}"
+# Both are passed into a remote shell, so only plain tag and owner/name shapes.
+if ! [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+  echo "VERSION must be a release tag like v0.2.0, not $VERSION" >&2
   exit 1
 fi
-echo "built ginkgod $(go version -m "$OUT/ginkgod" | awk '$1 == "mod" { print $3 }')"
+if ! [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+  echo "GINKGO_REPO must be owner/name, not $REPO" >&2
+  exit 1
+fi
+echo "deploying $REPO $VERSION to $HOST"
 
-scp -q "$OUT/ginkgod" "$HOST:/opt/ginkgo/ginkgod.new"
-
-ssh "$HOST" 'bash -s' <<'REMOTE'
+ssh "$HOST" "bash -s -- $VERSION $REPO" <<'REMOTE'
 set -euo pipefail
+version="$1" repo="$2"
 cd /opt/ginkgo
-chmod 0755 ginkgod.new
 
 as_ginkgo() { sudo -u ginkgo bash -c 'set -a; . /etc/ginkgo/ginkgod.env; set +a; exec "$@"' ginkgo "$@"; }
+
+case "$(uname -m)" in
+  x86_64) arch=amd64 ;;
+  aarch64 | arm64) arch=arm64 ;;
+  *) echo "no release binary for $(uname -m)" >&2; exit 1 ;;
+esac
+asset="ginkgod-linux-$arch"
+dl="$(mktemp -d)"
+trap 'rm -rf "$dl"' EXIT
+base="https://github.com/$repo/releases/download/$version"
+for f in "$asset" SHA256SUMS; do
+  curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$dl/$f" "$base/$f"
+done
+# Exactly this asset's line; an empty match fails too ("no properly formatted checksum lines").
+if ! (cd "$dl" && grep -E "^[0-9a-f]{64}  $asset\$" SHA256SUMS | sha256sum --check --strict --quiet -); then
+  echo "$asset does not match the release's SHA256SUMS; nothing was changed" >&2
+  exit 1
+fi
+install -m 0755 "$dl/$asset" ginkgod.new
+# The release must be the version asked for, built from a clean tree.
+got="$(as_ginkgo /opt/ginkgo/ginkgod.new version)"
+case "$got" in
+  *"\"version\":\"$version\""*"\"modified\":false"*) echo "verified $asset $version" ;;
+  *) echo "the downloaded binary reports $got, not a clean $version; nothing was changed" >&2
+     rm -f ginkgod.new; exit 1 ;;
+esac
 
 # Where the service listens, as its environment says; a bare ":port" is all interfaces.
 addr="$(as_ginkgo bash -c 'echo "${GINKGO_ADDR:-127.0.0.1:8090}"')"

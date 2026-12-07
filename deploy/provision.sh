@@ -54,4 +54,4 @@ if command -v certbot >/dev/null && [ ! -d "/etc/letsencrypt/live/${DOMAIN}" ]; 
     || echo "certbot failed: point DNS for $DOMAIN here, then run: certbot --nginx --redirect -d $DOMAIN"
 fi
 
-echo "provisioned. next: make deploy (from your machine)"
+echo "provisioned. next: make deploy DEPLOY_HOST=<host> VERSION=<release tag> (from your machine)"
