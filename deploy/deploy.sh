@@ -13,7 +13,7 @@ trap 'rm -rf "$OUT"' EXIT
 
 echo "building ginkgod $VERSION"
 CGO_ENABLED=0 GOOS=linux GOARCH="${GOARCH:-amd64}" \
-  go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "$OUT/ginkgod" ./cmd/ginkgod
+  go build -trimpath -ldflags "-s -w -X github.com/blagojsk/ginkgo/internal/cli.version=$VERSION" -o "$OUT/ginkgod" ./cmd/ginkgod
 
 scp -q "$OUT/ginkgod" "$HOST:/opt/ginkgo/ginkgod.new"
 
