@@ -235,6 +235,27 @@ func TestSearchFilters(t *testing.T) {
 	refused(t, "tags", err, apperr.Invalid, apperr.Details{"field": "tags", "reason": "too_many", "max": store.MaxTags})
 }
 
+func TestSearchRanksCoverageOverRepetition(t *testing.T) {
+	w := newWorld(t)
+	ws := "acme/payments"
+	both := w.create(t, w.ana, store.NewMemory{Layer: "org", Content: "cache warmup runs nightly"})
+	stuffed := w.create(t, w.ana, store.NewMemory{Layer: "workspace", Workspace: ws,
+		Content: "cache misses: the cache is cold, cache"})
+	once := w.create(t, w.ana, store.NewMemory{Layer: "user@workspace", Workspace: ws, Content: "the cache is small"})
+	ms, err := w.st.Search(ctx, w.ana, store.Query{Text: "cache warmup", Workspace: ws})
+	testdb.Must(t, err)
+	// Matching more of the query beats repeating one word, and a higher
+	// layer's boost doesn't outweigh it.
+	if got := ids(ms); !slices.Equal(got, []string{both.ID, stuffed.ID, once.ID}) {
+		t.Errorf("recall: %v, want %v", got, []string{both.ID, stuffed.ID, once.ID})
+	}
+	shared, err := w.st.SharedList(ctx, store.OperatorFilter{Text: "cache warmup"})
+	testdb.Must(t, err)
+	if got := ids(shared); !slices.Equal(got, []string{both.ID, stuffed.ID}) {
+		t.Errorf("operator: %v, want %v", got, []string{both.ID, stuffed.ID})
+	}
+}
+
 func TestOperator(t *testing.T) {
 	w := newWorld(t)
 	ws := "acme/payments"

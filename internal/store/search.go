@@ -30,8 +30,10 @@ func (s *Store) Search(ctx context.Context, p *Principal, q Query) ([]*Memory, e
 	if terms := tsTerms(q.Text); terms == "" {
 		ms, err = s.newest(ctx, scopeWhere, memWhere, args, q.Before, lim)
 	} else {
+		// ts_rank, not ts_rank_cd: on an OR-query cover density scores every
+		// occurrence alike, so one word repeated outranks more of the query.
 		ms, err = s.ranked(ctx, scopeWhere, memWhere, args,
-			`m.tsv @@ to_tsquery('english', $T)`, `ts_rank_cd(m.tsv, to_tsquery('english', $T), 32)`, terms, lim)
+			`m.tsv @@ to_tsquery('english', $T)`, `ts_rank(m.tsv, to_tsquery('english', $T), 32)`, terms, lim)
 		if err == nil && len(ms) == 0 {
 			ms, err = s.ranked(ctx, scopeWhere, memWhere, args,
 				`$T <% m.content`, `word_similarity($T, m.content)`, q.Text, lim)
