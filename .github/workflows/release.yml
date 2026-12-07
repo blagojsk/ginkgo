@@ -47,7 +47,8 @@ jobs:
           for bin in "$RUNNER_TEMP"/dist/ginkgod-*; do
             info="$(go version -m "$bin")"
             echo "$info"
-            grep -qxF $'\tbuild\tvcs.revision='"$COMMIT" <<< "$info" || { echo "::error::$bin: wrong revision"; exit 1; }
+            grep -qxF $'\tbuild\tvcs.revision='"$COMMIT" <<< "$info" ||
+              { echo "::error::$bin: wrong revision"; exit 1; }
             grep -qxF $'\tbuild\tvcs.modified=false' <<< "$info" || { echo "::error::$bin: dirty tree"; exit 1; }
             grep -qE $'^\tmod\tgithub.com/blagojsk/ginkgo\t'"$TAG"'(\t|$)' <<< "$info" ||
               { echo "::error::$bin: module version is not $TAG"; exit 1; }
@@ -63,5 +64,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes \
-            "$RUNNER_TEMP"/dist/ginkgod-linux-amd64 "$RUNNER_TEMP"/dist/ginkgod-linux-arm64 "$RUNNER_TEMP"/dist/SHA256SUMS
+          cd "$RUNNER_TEMP/dist"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --generate-notes \
+            ginkgod-linux-amd64 ginkgod-linux-arm64 SHA256SUMS
