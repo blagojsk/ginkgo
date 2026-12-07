@@ -11,7 +11,8 @@ import (
 // selectCols describes a memory and its scope; scanMemory reads them.
 const selectCols = `m.id::text, s.kind, coalesce(o.slug, wo.slug, ''), coalesce(w.slug, ''),
 	w.owner_user_id IS NOT NULL, coalesce(u.handle, ''), m.key, m.content, m.tags, m.metadata,
-	coalesce(au.handle, ak.name, ''), m.created_at, m.updated_at, ` + precedenceSQL
+	coalesce(au.handle, ak.name, ''), coalesce(pu.handle, pk.name, ''), m.created_at, m.updated_at, ` +
+	precedenceSQL
 
 const fromJoins = ` FROM memories m
 	JOIN scopes s ON s.id = m.scope_id
@@ -20,22 +21,26 @@ const fromJoins = ` FROM memories m
 	LEFT JOIN orgs wo ON wo.id = w.org_id
 	LEFT JOIN users u ON u.id = s.user_id
 	LEFT JOIN users au ON au.id = m.author_user_id
-	LEFT JOIN api_keys ak ON ak.id = m.author_key_id AND m.author_user_id IS NULL`
+	LEFT JOIN api_keys ak ON ak.id = m.author_key_id AND m.author_user_id IS NULL
+	LEFT JOIN users pu ON pu.id = m.promoted_by_user_id
+	LEFT JOIN api_keys pk ON pk.id = m.promoted_by_key_id AND m.promoted_by_user_id IS NULL`
 
 // joinsOn is fromJoins for a query that names memories m in a JOIN ... ON.
 var joinsOn = strings.TrimPrefix(fromJoins, " FROM ")
 
-func scanMemory(row pgx.Row, withScore bool) (*Memory, error) {
+// scanMemory reads selectCols, then the score if withScore, then extra.
+func scanMemory(row pgx.Row, withScore bool, extra ...any) (*Memory, error) {
 	var m Memory
 	var kind, orgSlug, wsSlug, handle string
 	var personal bool
 	var meta []byte
 	dest := []any{&m.ID, &kind, &orgSlug, &wsSlug, &personal, &handle, &m.Key, &m.Content, &m.Tags, &meta,
-		&m.Author, &m.CreatedAt, &m.UpdatedAt, &m.Precedence}
+		&m.Author, &m.PromotedBy, &m.CreatedAt, &m.UpdatedAt, &m.Precedence}
 	if withScore {
 		m.Score = new(float64)
 		dest = append(dest, m.Score)
 	}
+	dest = append(dest, extra...)
 	if err := row.Scan(dest...); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, errMemoryNotFound

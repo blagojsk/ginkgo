@@ -10,9 +10,24 @@ import (
 	"github.com/blagojsk/ginkgo/internal/apperr"
 )
 
+// authorship says whose memory a write is: the writer's own, or for a
+// promoted copy the original author's, with the promoter recorded.
+type authorship struct{ user, key, promotedByUser, promotedByKey *string }
+
+func userOf(p *Principal) *string {
+	if p.isUser() {
+		return &p.UserID
+	}
+	return nil
+}
+
 // Create writes a memory into an explicitly chosen layer. If the memory has
 // a key that already exists in that exact scope, it is updated instead.
 func (s *Store) Create(ctx context.Context, p *Principal, in NewMemory) (*Memory, error) {
+	return s.create(ctx, p, in, authorship{user: userOf(p), key: &p.KeyID})
+}
+
+func (s *Store) create(ctx context.Context, p *Principal, in NewMemory, a authorship) (*Memory, error) {
 	if err := validContent(in.Content); err != nil {
 		return nil, err
 	}
@@ -38,10 +53,6 @@ func (s *Store) Create(ctx context.Context, p *Principal, in NewMemory) (*Memory
 	if err != nil {
 		return nil, err
 	}
-	var author any
-	if p.isUser() {
-		author = p.UserID
-	}
 	var id string
 	for attempt := 0; ; attempt++ {
 		err = s.pool.QueryRow(ctx, `
@@ -54,13 +65,17 @@ func (s *Store) Create(ctx context.Context, p *Principal, in NewMemory) (*Memory
 			SELECT id FROM scopes WHERE kind = $1 AND org_id IS NOT DISTINCT FROM $2::uuid
 			  AND workspace_id IS NOT DISTINCT FROM $3::uuid AND user_id IS NOT DISTINCT FROM $4::uuid
 			LIMIT 1)
-		INSERT INTO memories (scope_id, author_user_id, author_key_id, key, content, tags, metadata)
-		SELECT id, $5::uuid, $6::uuid, $7, $8, $9, $10 FROM sc
+		INSERT INTO memories (scope_id, author_user_id, author_key_id, promoted_by_user_id, promoted_by_key_id,
+			key, content, tags, metadata)
+		SELECT id, $5::uuid, $6::uuid, $7::uuid, $8::uuid, $9, $10, $11, $12 FROM sc
 		ON CONFLICT (scope_id, key) WHERE key IS NOT NULL DO UPDATE SET
 			content = EXCLUDED.content, tags = EXCLUDED.tags, metadata = EXCLUDED.metadata,
-			author_user_id = EXCLUDED.author_user_id, author_key_id = EXCLUDED.author_key_id, updated_at = now()
+			author_user_id = EXCLUDED.author_user_id, author_key_id = EXCLUDED.author_key_id,
+			promoted_by_user_id = EXCLUDED.promoted_by_user_id, promoted_by_key_id = EXCLUDED.promoted_by_key_id,
+			updated_at = now()
 		RETURNING id::text`,
-			t.kind, t.orgID, t.wsID, t.userID, author, p.KeyID, key, in.Content, tags, []byte(in.Metadata)).Scan(&id)
+			t.kind, t.orgID, t.wsID, t.userID, a.user, a.key, a.promotedByUser, a.promotedByKey,
+			key, in.Content, tags, []byte(in.Metadata)).Scan(&id)
 		// Two first writes racing to create a scope: the loser's snapshot
 		// sees neither its insert nor the winner's row. Once more fixes it.
 		if !errors.Is(err, pgx.ErrNoRows) || attempt > 0 {
@@ -75,6 +90,11 @@ func (s *Store) Create(ctx context.Context, p *Principal, in NewMemory) (*Memory
 
 // Get returns a memory the caller can reach from any context.
 func (s *Store) Get(ctx context.Context, p *Principal, id string) (*Memory, error) {
+	return s.get(ctx, p, id, "")
+}
+
+// get is Get, also selecting cols into extra.
+func (s *Store) get(ctx context.Context, p *Principal, id, cols string, extra ...any) (*Memory, error) {
 	if !isUUID(id) {
 		return nil, errMemoryNotFound
 	}
@@ -84,7 +104,7 @@ func (s *Store) Get(ctx context.Context, p *Principal, id string) (*Memory, erro
 	}
 	args := []any{id}
 	return scanMemory(s.pool.QueryRow(ctx,
-		`SELECT `+selectCols+fromJoins+` WHERE m.id = $1::uuid AND `+ss.where(&args), args...), false)
+		`SELECT `+selectCols+cols+fromJoins+` WHERE m.id = $1::uuid AND `+ss.where(&args), args...), false, extra...)
 }
 
 // Update changes a memory the caller may write; content, key, tags, metadata.
@@ -195,9 +215,11 @@ func (s *Store) Delete(ctx context.Context, p *Principal, id string) error {
 }
 
 // Promote copies a memory the caller can read into another layer it may
-// write (typically up: user@workspace → workspace). The original stays.
+// write (typically up: user@workspace → workspace). The original stays, and
+// the copy keeps its author.
 func (s *Store) Promote(ctx context.Context, p *Principal, id, layer, workspace, org string) (*Memory, error) {
-	m, err := s.Get(ctx, p, id)
+	a := authorship{promotedByUser: userOf(p), promotedByKey: &p.KeyID}
+	m, err := s.get(ctx, p, id, `, m.author_user_id::text, m.author_key_id::text`, &a.user, &a.key)
 	if err != nil {
 		return nil, err
 	}
@@ -206,5 +228,5 @@ func (s *Store) Promote(ctx context.Context, p *Principal, id, layer, workspace,
 	if m.Key != nil {
 		in.Key = *m.Key
 	}
-	return s.Create(ctx, p, in)
+	return s.create(ctx, p, in, a)
 }

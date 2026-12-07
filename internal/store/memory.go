@@ -29,9 +29,12 @@ type Memory struct {
 	Tags       []string        `json:"tags"`
 	Metadata   json.RawMessage `json:"metadata"`
 	Author     string          `json:"author,omitempty"`
-	CreatedAt  time.Time       `json:"created_at"`
-	UpdatedAt  time.Time       `json:"updated_at"`
-	Score      *float64        `json:"score,omitempty"`
+	// PromotedBy names who copied the memory here with promote; Author stays
+	// the original's.
+	PromotedBy string    `json:"promoted_by,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
+	Score      *float64  `json:"score,omitempty"`
 	// Shadows counts lower-precedence memories with the same key that this
 	// one overrides. OverriddenBy is set (only with include_shadowed) on a
 	// memory that a higher-precedence one overrides.
