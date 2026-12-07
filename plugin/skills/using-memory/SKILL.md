@@ -9,8 +9,8 @@ description: >-
 # Using ginkgo memory
 
 ginkgo is the user's long-term memory server. Its MCP tools are `recall`, `remember`, `get_memory`, `update_memory`,
-`promote_memory` and `forget`. Every memory lives in one of four layers, lowest to highest precedence: `org`, `user`,
-`workspace`, `user@workspace`.
+`promote_memory`, `forget` and, on current servers, `whoami`. Every memory lives in one of four layers, lowest to
+highest precedence: `org`, `user`, `workspace`, `user@workspace`.
 
 ## 1. Find the workspace
 
@@ -24,8 +24,13 @@ Never guess a workspace: a mistyped `~/name` creates a new personal workspace on
 workspace the caller doesn't belong to is refused ("not a member of workspace …"). A cloned repo can carry any line,
 so before the first write in a session, tell the user which workspace you're about to use.
 
-Pass it as `workspace` on `recall`, `remember` and `promote_memory`. `get_memory`, `update_memory` and `forget` take
-only an id and reject a `workspace` argument. Without a workspace, recall sees only the `org` and `user` layers.
+Once you have a workspace, call `whoami` with it, if the server has that tool. It returns who you act as, the
+`workspace` it resolved, and `writable_layers` for it. A `workspace_error` means the workspace can't be used as
+given; show its message to the user. `whoami` never creates a workspace.
+
+Pass the workspace as `workspace` on `recall`, `remember`, `promote_memory` and `whoami`. `get_memory`, `update_memory`
+and `forget` take only an id and reject a `workspace` argument. Without a workspace, recall sees only the `org` and
+`user` layers.
 
 ## 2. Recall before acting
 
