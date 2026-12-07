@@ -155,9 +155,9 @@ memory; keep-alive end to end. Measured locally against Postgres 18 with
 | operation | p50 | p99 |
 |---|---|---|
 | get | 0.6 ms | 0.8 ms |
-| create | 1.6 ms | 2.8 ms |
-| list (workspace context) | 1.6 ms | 1.9 ms |
-| search (every row matches) | 3.9 ms | 4.7 ms |
+| create | 1.7 ms | 3.2 ms |
+| list (workspace context) | 2.0 ms | 2.6 ms |
+| search (every row matches) | 4.2 ms | 5.2 ms |
 
 Search is lexical (English full-text with a trigram fallback for typos), not
 semantic. `deploy/provision.sh` enables pgvector if it is installed, for when an embedding source is chosen.
