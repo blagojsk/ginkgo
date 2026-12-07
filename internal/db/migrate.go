@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -28,6 +30,9 @@ var (
 	ErrChanged = errors.New("an applied migration was changed")
 	// ErrBehind means the database lacks migrations this binary needs.
 	ErrBehind = errors.New("database schema is behind this binary; run `ginkgod migrate`")
+	// ErrOutOfOrder means a migration not yet applied sorts before one that
+	// is: it was added out of order, and would run after what follows it.
+	ErrOutOfOrder = errors.New("a migration that is not applied sorts before one that is")
 )
 
 type migration struct{ version, sql, checksum string }
@@ -74,9 +79,16 @@ func ledger(ctx context.Context, q querier) (map[string]string, error) {
 // plan returns the migrations still to apply and those applied before the
 // ledger kept checksums, or ErrChanged.
 func plan(ms []migration, applied map[string]string) (pending, unsummed []migration, err error) {
+	latest := ""
+	for v := range applied {
+		latest = max(latest, v)
+	}
 	for _, m := range ms {
 		sum, ok := applied[m.version]
 		switch {
+		case !ok && m.version < latest:
+			return nil, nil, fmt.Errorf("%w: %s, though %s is applied; rename it to sort after %s",
+				ErrOutOfOrder, m.version, latest, latest)
 		case !ok:
 			pending = append(pending, m)
 		case sum == "":
@@ -89,17 +101,18 @@ func plan(ms []migration, applied map[string]string) (pending, unsummed []migrat
 	return pending, unsummed, nil
 }
 
-// Migrate applies the embedded migrations; see MigrateFS.
+// Migrate applies the embedded migrations, logging nothing; see MigrateFS.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
-	return MigrateFS(ctx, pool, Migrations())
+	return MigrateFS(ctx, pool, Migrations(), slog.New(slog.DiscardHandler))
 }
 
 // MigrateFS applies every *.sql file in fsys that the ledger has not
 // recorded, in name order, each in its own transaction, under an advisory
 // lock so concurrent runs don't race. If any recorded file has changed since
-// it was applied, it applies nothing. Rows from before the ledger kept
-// checksums take the current file's.
-func MigrateFS(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS) error {
+// it was applied, or a new one sorts before an applied one, it applies
+// nothing. Rows from before the ledger kept checksums take the current
+// file's, and say so in log.
+func MigrateFS(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS, log *slog.Logger) error {
 	ms, err := load(fsys)
 	if err != nil {
 		return err
@@ -136,6 +149,8 @@ func MigrateFS(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS) error {
 			m.version, m.checksum); err != nil {
 			return err
 		}
+		log.Warn("recorded the checksum of a migration applied before checksums were kept; "+
+			"it is trusted to be the file that ran", "version", m.version, "checksum", m.checksum)
 	}
 	for _, m := range pending {
 		if err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
@@ -152,6 +167,13 @@ func MigrateFS(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS) error {
 	return nil
 }
 
+func pgCode(err error) string {
+	if pe, ok := errors.AsType[*pgconn.PgError](err); ok {
+		return pe.Code
+	}
+	return ""
+}
+
 // Check reports whether the embedded migrations are all applied, unchanged;
 // see CheckFS.
 func Check(ctx context.Context, pool *pgxpool.Pool) error { return CheckFS(ctx, pool, Migrations()) }
@@ -164,8 +186,11 @@ func CheckFS(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS) error {
 		return err
 	}
 	applied, err := ledger(ctx, pool)
-	if err != nil {
+	if code := pgCode(err); code == "42P01" || code == "42703" { // no ledger, or one without checksums
 		return fmt.Errorf("%w (%w)", ErrBehind, err)
+	}
+	if err != nil {
+		return err
 	}
 	pending, unsummed, err := plan(ms, applied)
 	if err != nil {

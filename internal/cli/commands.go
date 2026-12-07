@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -67,7 +68,9 @@ func arg(args []string, i int) string {
 
 func handle(s string) string { return strings.TrimPrefix(s, "@") }
 
-func migrate(ctx context.Context, d deps, _ []string) error { return db.Migrate(ctx, d.pool) }
+func migrate(ctx context.Context, d deps, _ []string) error {
+	return db.MigrateFS(ctx, d.pool, db.Migrations(), slog.New(slog.NewTextHandler(d.stderr, nil)))
+}
 
 func orgCreate(ctx context.Context, d deps, args []string) error {
 	o, err := d.st.CreateOrg(ctx, args[2], rest(args, 3))
