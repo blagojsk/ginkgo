@@ -50,9 +50,6 @@ func scanMemory(row pgx.Row, withScore bool, extra ...any) (*Memory, error) {
 	m.Layer = kindLayer[kind]
 	m.Scope = scopePath(kind, orgSlug, wsSlug, personal, handle)
 	m.Metadata = meta
-	if m.Tags == nil {
-		m.Tags = []string{}
-	}
 	return &m, nil
 }
 
