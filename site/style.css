@@ -142,9 +142,6 @@ pre code { font-size: inherit; }
 .more { color: var(--accent); font-weight: 500; text-decoration: none; }
 .more:hover { text-decoration: underline; }
 
-.heart { width: 15px; height: 15px; fill: var(--heart); }
-.btn-support { --heart: #db61a2; }
-.btn-support:hover { border-color: var(--heart); }
 .btn-lg { padding: 11px 18px; font-size: 15px; }
 .support {
   margin-top: 72px; padding: 32px;
