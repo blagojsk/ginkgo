@@ -23,11 +23,12 @@ workspace above, on whatever server each contributor runs. Nothing there is shar
   `createElement`/`textContent`.
 - **Never commit secrets or personal data**: env files, dumps, keys, real names or addresses. Examples use `acme`,
   `ana`, `memory.example.com`.
-- **Never deploy, or run anything against the production host or database**, even when asked. ginkgo is used
-  internally only for now, with one environment, production, and no TEST; the owner deploys it.
 
 ## Never, unless explicitly asked
 
+- Deploy, or run anything else against the production host or database. ginkgo is used internally only for now, with
+  one environment, production, and no TEST. A deploy is `make deploy` of a published tag, then a check that
+  `/version` reports that tag.
 - Push to `main`, merge, tag or force-push. Work goes on a branch with a pull request.
 - Add a dependency. `pgx` and the MCP Go SDK are the whole list; anything more needs its reason written down here.
 - Change an applied migration. A schema change is a new `NNNN_name.sql`, expand first, contract in a later release.
