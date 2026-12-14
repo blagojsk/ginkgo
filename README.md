@@ -1,9 +1,7 @@
 # ginkgo
 
-[![ci][ci-badge]][ci] [![license: MIT][mit-badge]](LICENSE) [![Go][go-badge]](go.mod)
+[![license: MIT][mit-badge]](LICENSE) [![Go][go-badge]](go.mod)
 
-[ci]: https://github.com/blagojsk/ginkgo/actions/workflows/ci.yml
-[ci-badge]: https://github.com/blagojsk/ginkgo/actions/workflows/ci.yml/badge.svg
 [mit-badge]: https://img.shields.io/badge/license-MIT-green
 [go-badge]: https://img.shields.io/github/go-mod/go-version/blagojsk/ginkgo
 

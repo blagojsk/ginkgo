@@ -2,6 +2,7 @@ SHELL := /bin/bash
 
 STATICCHECK := honnef.co/go/tools/cmd/staticcheck@v0.8.2
 GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.10.0
+ACTIONLINT  := github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
 # A throwaway Postgres named and ported from this tree's path, so two trees never share one.
 SLOT    := $(shell printf '%s' "$(CURDIR)" | cksum | awk '{print $$1 % 900}')
@@ -12,13 +13,19 @@ GATE_DB := postgres://postgres:ginkgo@127.0.0.1:$(GATE_PORT)/ginkgo?sslmode=disa
 # A long-lived Postgres for working on the code (make test, make bench, go run).
 DEV_DB := postgres://postgres:ginkgo@localhost:55432/ginkgo?sslmode=disable
 
-.PHONY: check quick heavy gofmt-check vet staticcheck columns ui-test build vulncheck test-race cover \
-	test bench db db-stop provision deploy key admin logs
+.PHONY: check quick heavy gofmt-check vet staticcheck columns shellcheck actionlint ui-test build vulncheck \
+	test-race cover test bench db db-stop provision deploy key admin logs
 
-# Every gate: `mkdir -p logs && make check > logs/check.log 2>&1`, then read the exit code.
-check: quick heavy
+# A command that runs its arguments holding this machine's one heavy-gate lock, so heavy gates from different trees
+# queue instead of starving each other. Empty runs the heavy part directly.
+GATE_LOCK ?=
 
-quick: gofmt-check vet staticcheck columns ui-test
+# Every gate: `mkdir -p logs && make check > logs/check.log 2>&1`, then read the exit code. The quick checks run
+# outside the lock, so a branch that fails one does not wait in the queue.
+check: quick
+	$(GATE_LOCK) $(MAKE) heavy
+
+quick: gofmt-check vet staticcheck columns shellcheck actionlint ui-test
 
 gofmt-check:
 	@out="$$(git ls-files -z '*.go' | xargs -0 $$(go env GOROOT)/bin/gofmt -l)"; \
@@ -32,6 +39,12 @@ staticcheck:
 
 columns:
 	scripts/check-columns.sh
+
+shellcheck:
+	git ls-files -z '*.sh' | xargs -0 shellcheck -x -S warning
+
+actionlint:
+	go run $(ACTIONLINT) -shellcheck="shellcheck -S warning"
 
 # The web UIs' tests (/admin and /app): Node's own test runner over a fake DOM, no packages.
 ui-test:
