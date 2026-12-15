@@ -78,11 +78,9 @@ in `ginkgo_dev` as above. The container has no volume: everything in it is gone 
 ```
 
 That form needs Claude Code 2.1.275 or later. On older versions run `/plugin marketplace add blagojsk/ginkgo`, then
-`/plugin install ginkgo@ginkgo`. The plugin asks only for your server's MCP endpoint
-(`https://memory.example.com/mcp`); change it later under `/plugin` → Installed → ginkgo → Configure options. The
-first time Claude Code connects it opens your browser: sign in with the Google or GitHub account your operator linked
-to you, and Claude Code keeps the tokens it gets. Nothing to copy. This needs a server with [sign-in](#sign-in) set
-up; on one without, connect with a key as under [Any MCP client](#any-mcp-client).
+`/plugin install ginkgo@ginkgo`. The plugin asks for your server's MCP endpoint (`https://memory.example.com/mcp`)
+and your key; the key is kept in the system credential store. Change either later under `/plugin` → Installed →
+ginkgo → Configure options.
 
 It adds four skills on top of the six tools:
 
