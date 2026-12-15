@@ -1,21 +1,27 @@
 package api
 
-// Management UI and its API, mounted under /admin only when an admin token
-// is configured. The token is exchanged for a random server-side session in
-// an HttpOnly, SameSite=Strict cookie. Agent API keys don't work here, and the
+// Management UI and its API, mounted under /admin when an admin token or a
+// sign-in provider is configured. An operator signs in with Google or GitHub
+// (users marked operator) or with the admin token, the way in before any
+// sign-in is set up. The token is exchanged for a random in-memory session,
+// a sign-in for a database session; both ride in an HttpOnly,
+// SameSite=Strict cookie. Agent API keys don't work here, and the
 // admin cookie does nothing on /v1, /mcp or /app (/v1 and /mcp read only the
 // bearer header; /app has its own cookie). Users browse their own memories at
 // /app (app.go), never through this API.
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
+	"errors"
 	"io/fs"
 	"net/http"
 	"time"
 
 	"github.com/blagojsk/ginkgo/internal/apperr"
+	"github.com/blagojsk/ginkgo/internal/store"
 )
 
 //go:embed ui
@@ -31,6 +37,10 @@ const (
 
 const csp = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; " +
 	"connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+
+// operatorKey carries the principal of an operator's signed-in session; an
+// admin-token session has none.
+type operatorKey struct{}
 
 func (s *Server) adminHandler() http.Handler {
 	sess := newSessions()
@@ -48,6 +58,9 @@ func (s *Server) adminHandler() http.Handler {
 	api.HandleFunc("DELETE /admin/api/workspaces/{org}/{ws}/members/{user}", s.adminRemoveWorkspaceMember)
 	api.HandleFunc("GET /admin/api/users", s.adminUsers)
 	api.HandleFunc("POST /admin/api/users", s.adminCreateUser)
+	api.HandleFunc("POST /admin/api/users/{user}/sign-ins", s.adminLinkSignIn)
+	api.HandleFunc("DELETE /admin/api/users/{user}/sign-ins/{provider}", s.adminUnlinkSignIn)
+	api.HandleFunc("POST /admin/api/users/{user}/operator", s.adminSetOperator)
 	api.HandleFunc("GET /admin/api/keys", s.adminKeys)
 	api.HandleFunc("POST /admin/api/keys", s.adminCreateKey)
 	api.HandleFunc("POST /admin/api/keys/{id}/revoke", s.adminRevokeKey)
@@ -57,14 +70,26 @@ func (s *Server) adminHandler() http.Handler {
 	api.HandleFunc("DELETE /admin/api/memories/{id}", s.adminDelete)
 	api.HandleFunc("GET /admin/api/graph", s.adminGraph)
 	api.HandleFunc("GET /admin/api/session", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "version": s.Version})
+		who := map[string]string{"via": "admin token"}
+		if p, ok := r.Context().Value(operatorKey{}).(*store.Principal); ok {
+			who = map[string]string{"via": "sign-in", "handle": p.Handle}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "version": s.Version, "who": who})
 	})
 
 	mux := http.NewServeMux()
 	mux.Handle("/admin/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := sess.get(cookieValue(r, sessionCookie)); !ok {
-			s.writeError(w, apperr.New(apperr.Unauthorized, "not signed in", nil))
-			return
+		v := cookieValue(r, sessionCookie)
+		if _, ok := sess.get(v); !ok {
+			p, err := s.Auth.VerifySession(r.Context(), v)
+			if err == nil && !p.Operator || errors.Is(err, apperr.ErrUnauthorized) {
+				err = errNotSignedIn
+			}
+			if err != nil {
+				s.writeError(w, err)
+				return
+			}
+			r = r.WithContext(context.WithValue(r.Context(), operatorKey{}, p))
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		api.ServeHTTP(w, r)
@@ -80,7 +105,7 @@ func (s *Server) adminHandler() http.Handler {
 			return
 		}
 		got := sha256.Sum256([]byte(in.Token))
-		if subtle.ConstantTimeCompare(got[:], tokenHash[:]) != 1 {
+		if s.AdminToken == "" || subtle.ConstantTimeCompare(got[:], tokenHash[:]) != 1 {
 			time.Sleep(loginDelay)
 			s.writeError(w, apperr.New(apperr.Unauthorized, "wrong admin token", nil))
 			return
@@ -89,7 +114,12 @@ func (s *Server) adminHandler() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
 	mux.HandleFunc("POST /admin/logout", func(w http.ResponseWriter, r *http.Request) {
-		sess.drop(cookieValue(r, sessionCookie))
+		v := cookieValue(r, sessionCookie)
+		sess.drop(v)
+		if err := s.Auth.CloseSession(r.Context(), v); err != nil {
+			s.writeError(w, err)
+			return
+		}
 		clearSessionCookie(w, sessionCookie, "/admin")
 		w.WriteHeader(http.StatusNoContent)
 	})

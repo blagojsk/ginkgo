@@ -71,8 +71,7 @@ func setSessionCookie(w http.ResponseWriter, r *http.Request, name, path, id str
 	http.SetCookie(w, &http.Cookie{
 		Name: name, Value: id, Path: path,
 		HttpOnly: true, SameSite: http.SameSiteStrictMode,
-		Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
-		MaxAge: int(sessionTTL / time.Second),
+		Secure: secure(r), MaxAge: int(sessionTTL / time.Second),
 	})
 }
 

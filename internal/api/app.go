@@ -1,22 +1,23 @@
 package api
 
-// The user's own view, at /app: a user signs in with one of their API keys
-// and browses every memory they can read, personal layers included. The key
-// is exchanged for a server-side session in an HttpOnly, SameSite=Strict
-// cookie that keeps only the key's hash; each request resolves it again, so
-// a revoked key ends the session at once. Reads go through the same /v1
-// handlers an agent calls (and so through store.readable/reachable), mounted
-// read-only under /app/api/v1. The cookie does nothing on /v1, /mcp or /admin.
+// The user's own view, at /app: a user signs in with Google or GitHub, or with
+// one of their API keys, and browses every memory they can read, personal
+// layers included. Either way they get a session token (auth.SessionTTL) in an
+// HttpOnly, SameSite=Strict cookie; the database keeps only its hash, and each
+// request resolves it again, so revoking the key or the browser sign-in ends
+// the session at once. Reads go through the same /v1 handlers an agent calls
+// (and so through store.readable/reachable), mounted read-only under
+// /app/api/v1. The cookie does nothing on /v1, /mcp or /admin.
 
 import (
 	"context"
 	"embed"
+	"errors"
 	"io/fs"
 	"net/http"
 	"time"
 
 	"github.com/blagojsk/ginkgo/internal/apperr"
-	"github.com/blagojsk/ginkgo/internal/auth"
 )
 
 //go:embed app
@@ -24,21 +25,19 @@ var appFiles embed.FS
 
 const userCookie = "ginkgo_user"
 
-func (s *Server) appHandler() http.Handler {
-	sess := newSessions()
+var errNotSignedIn = apperr.New(apperr.Unauthorized, "not signed in", nil)
 
+func (s *Server) appHandler() http.Handler {
 	read := http.NewServeMux()
 	read.HandleFunc("GET /v1/me", s.me)
 	read.HandleFunc("GET /v1/memories", s.list)
 	read.HandleFunc("GET /v1/memories/{id}", s.get)
 
 	signedIn := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		key, ok := sess.get(cookieValue(r, userCookie))
-		if !ok {
-			s.writeError(w, apperr.New(apperr.Unauthorized, "not signed in", nil))
-			return
+		p, err := s.Auth.VerifySession(r.Context(), cookieValue(r, userCookie))
+		if errors.Is(err, apperr.ErrUnauthorized) {
+			err = errNotSignedIn
 		}
-		p, err := s.Auth.VerifyHash(r.Context(), key)
 		if err != nil {
 			s.writeError(w, err)
 			return
@@ -69,11 +68,19 @@ func (s *Server) appHandler() http.Handler {
 				apperr.Details{"reason": "org_key"}))
 			return
 		}
-		setSessionCookie(w, r, userCookie, "/app", sess.create(auth.Hash(in.Key)))
+		token, err := s.Auth.OpenSession(r.Context(), p.KeyID)
+		if err != nil {
+			s.writeError(w, err)
+			return
+		}
+		setSessionCookie(w, r, userCookie, "/app", token)
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
 	mux.HandleFunc("POST /app/logout", func(w http.ResponseWriter, r *http.Request) {
-		sess.drop(cookieValue(r, userCookie))
+		if err := s.Auth.CloseSession(r.Context(), cookieValue(r, userCookie)); err != nil {
+			s.writeError(w, err)
+			return
+		}
 		clearSessionCookie(w, userCookie, "/app")
 		w.WriteHeader(http.StatusNoContent)
 	})

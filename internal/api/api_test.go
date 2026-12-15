@@ -53,7 +53,8 @@ func setup(t *testing.T) (*env, *pgxpool.Pool) {
 	}
 	t.Cleanup(pool.Close)
 	if _, err := pool.Exec(ctx, `DROP TABLE IF EXISTS memories, api_keys, scopes, workspace_members, workspaces,
-		org_members, users, orgs, agents, spaces, schema_migrations CASCADE;
+		org_members, users, orgs, agents, spaces, schema_migrations,
+		user_identities, oauth_clients, oauth_tokens, oauth_codes, sign_ins CASCADE;
 		CREATE EXTENSION IF NOT EXISTS pg_trgm`); err != nil {
 		t.Fatal(err)
 	}

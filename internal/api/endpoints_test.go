@@ -41,7 +41,8 @@ func TestAdminEndpoints(t *testing.T) {
 	}
 	count := func(out map[string]any, field string) int { l, _ := out[field].([]any); return len(l) }
 
-	if out := call("GET", "/admin/api/session", nil, 200); out["ok"] != true || out["version"] != "test" {
+	if out := call("GET", "/admin/api/session", nil, 200); out["ok"] != true || out["version"] != "test" ||
+		out["who"].(map[string]any)["via"] != "admin token" {
 		t.Errorf("session: %v", out)
 	}
 	call("POST", "/admin/api/orgs", map[string]string{"slug": "globex", "name": "Globex"}, 201)

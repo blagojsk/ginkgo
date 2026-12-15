@@ -15,10 +15,14 @@
     <form id="login-form" class="login-card" autocomplete="off">
       <div class="brand brand-lg"><img src="leaf.svg" alt="" width="36" height="36"><span>ginkgo</span></div>
       <p class="muted">Memory server administration</p>
-      <label for="token">Admin token</label>
-      <input id="token" name="token" type="password" required autofocus spellcheck="false">
-      <p id="login-error" class="error" role="alert"></p>
-      <button class="btn btn-primary" type="submit">Sign in</button>
+      <div id="providers" class="providers"></div>
+      <div id="login-alt" class="login-alt"></div>
+      <div id="key-login" class="key-login">
+        <label for="token">Admin token</label>
+        <input id="token" name="token" type="password" required autofocus spellcheck="false">
+        <p id="login-error" class="error" role="alert"></p>
+        <button class="btn btn-primary" type="submit">Sign in</button>
+      </div>
     </form>
   </main>
 
@@ -35,8 +39,11 @@
         <a href="#/keys" data-view="keys">API keys</a>
       </nav>
       <div class="sidebar-foot">
-        <span id="version" class="muted small"></span>
-        <button id="logout" class="btn btn-ghost btn-sm" type="button">Sign out</button>
+        <div class="who-row">
+          <div class="who"><span id="who" class="who-name"></span><span id="who-via" class="muted small"></span></div>
+          <button id="logout" class="btn btn-ghost btn-sm" type="button">Sign out</button>
+        </div>
+        <span id="version" class="version muted"></span>
       </div>
     </aside>
 

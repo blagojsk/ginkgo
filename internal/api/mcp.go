@@ -60,7 +60,11 @@ func (s *Server) mcpHandler() http.Handler {
 		}
 		return &mcpauth.TokenInfo{UserID: p.KeyID, Extra: map[string]any{"principal": p}}, nil
 	}
-	return mcpauth.RequireBearerToken(verify, &mcpauth.RequireBearerTokenOptions{AllowMissingExpiration: true})(h)
+	opts := &mcpauth.RequireBearerTokenOptions{AllowMissingExpiration: true}
+	if s.signInEnabled() {
+		opts.ResourceMetadataURL = s.resourceMetadataURL()
+	}
+	return mcpauth.RequireBearerToken(verify, opts)(h)
 }
 
 // caller is the principal RequireBearerToken verified for this request.

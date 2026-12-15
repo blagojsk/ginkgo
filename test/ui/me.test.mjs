@@ -75,6 +75,7 @@ test("signing in sends the key once, to /app/login, then reads through /app/api 
   assert.equal(byId.get("#app").hidden, false);
   assert.equal(byId.get("#login").hidden, true);
   assert.equal(byId.get("#who").textContent, "@ana");
+  assert.equal(byId.get("#who-via").textContent, 'via key "laptop"');
 });
 
 test("a refused sign-in says why and stays on the form", async () => {
@@ -217,4 +218,56 @@ test("the overview renders from the snapshot without touching storage", async ()
   assert.ok(text.includes("Where they live"));
   assert.ok(!text.includes("null") && !text.includes("undefined"), text);
   assert.deepEqual(writes, []);
+});
+
+test("the sign-in form offers the server's providers for /app", async () => {
+  ctx.fetch = async (url, init) => {
+    assert.equal(url, "/auth/providers");
+    assert.equal(init.credentials, "same-origin");
+    return response(200, { providers: [{ name: "github", title: "GitHub" }] });
+  };
+  await run(`showProviders("app", "Use an API key instead")`);
+  const [github] = byId.get("#providers").children;
+  assert.equal(github.getAttribute("href"), "/auth/github/start?to=app");
+  assert.equal(byId.get("#key-login").hidden, true);
+  assert.equal(byId.get("#login-alt").children[1].textContent, "Use an API key instead");
+});
+
+test("the connect view gives the endpoint and the steps, by whether the server offers sign-in", async () => {
+  run(`state.me = ${JSON.stringify(me)}`);
+  for (const [providers, want, not] of [
+    [[{ name: "google", title: "Google" }], "Sign in", "Use an API key"],
+    [null, "Use an API key", "Sign in"],
+  ]) {
+    ctx.fetch = async (url) => providers ? response(200, { providers }) : response(404, {});
+    await run(`connect(document.querySelector("#view"))`);
+    const text = byId.get("#view").textContent;
+    assert.ok(text.includes("/plugin install ginkgo --marketplace blagojsk/ginkgo"));
+    assert.ok(text.includes("https://memory.example.com/mcp"));
+    assert.ok(text.includes("ginkgo workspace: acme/payments"));
+    assert.ok(text.includes(want) && !text.includes(not), want);
+    assert.equal(text.includes("Authorization: Bearer <your key>"), !providers);
+  }
+});
+
+test("a copy button copies its text and says so", async () => {
+  const copied = [];
+  ctx.navigator.clipboard = { writeText: async (t) => { copied.push(t); } };
+  const btn = run(`copyBtn("https://memory.example.com/mcp")`);
+  const target = { textContent: "Copy" };
+  await btn.listeners.click[0]({ target });
+  assert.deepEqual(copied, ["https://memory.example.com/mcp"]);
+  assert.equal(target.textContent, "Copied");
+  ctx.navigator.clipboard = { writeText: async () => { throw new Error("denied"); } };
+  await btn.listeners.click[0]({ target: {} });
+  assert.equal(byId.get("#toast").textContent, "Copy failed; select the text instead");
+});
+
+test("an empty overview points to connecting an agent", async () => {
+  run(`state.me = ${JSON.stringify(me)}`);
+  ctx.fetch = async () => response(200, { memories: [] });
+  await run(`overview(document.querySelector("#view"))`);
+  const cta = byId.get("#view").querySelector(".cta");
+  assert.ok(cta.textContent.includes("No memories yet"));
+  assert.ok([...cta.walk()].some((e) => e.tagName === "A" && e.getAttribute("href") === "#/connect"));
 });

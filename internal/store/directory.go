@@ -30,6 +30,9 @@ type User struct {
 	Name      string    `json:"name"`
 	CreatedAt time.Time `json:"created_at"`
 	Orgs      []string  `json:"orgs"`
+	Operator  bool      `json:"operator"`
+	// SignIns are the linked accounts, as "provider:email-or-login".
+	SignIns []string `json:"sign_ins"`
 	// Counts only: operators never see personal memory content (decision B1).
 	UserMemories          int64 `json:"user_memories"`
 	UserWorkspaceMemories int64 `json:"user_workspace_memories"`
@@ -102,7 +105,7 @@ func (s *Store) CreateUser(ctx context.Context, handle, name string) (*User, err
 		return nil, invalid("user handle: lowercase letters, digits and '-', up to 63 characters",
 			field("handle", "malformed"))
 	}
-	u := User{Handle: handle, Name: strings.TrimSpace(name), Orgs: []string{}}
+	u := User{Handle: handle, Name: strings.TrimSpace(name), Orgs: []string{}, SignIns: []string{}}
 	err := s.pool.QueryRow(ctx, `INSERT INTO users (handle, name) VALUES ($1, $2) RETURNING id::text, created_at`,
 		u.Handle, u.Name).Scan(&u.ID, &u.CreatedAt)
 	if err != nil {
@@ -125,11 +128,15 @@ func (s *Store) ListOrgs(ctx context.Context) ([]Org, error) {
 func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	return collect(ctx, s.pool, func(r pgx.CollectableRow) (User, error) {
 		var u User
-		return u, r.Scan(&u.ID, &u.Handle, &u.Name, &u.CreatedAt, &u.Orgs, &u.UserMemories, &u.UserWorkspaceMemories)
+		return u, r.Scan(&u.ID, &u.Handle, &u.Name, &u.CreatedAt, &u.Orgs, &u.Operator, &u.SignIns,
+			&u.UserMemories, &u.UserWorkspaceMemories)
 	}, `
 		SELECT u.id::text, u.handle, u.name, u.created_at,
 		       coalesce((SELECT array_agg(o.slug ORDER BY o.slug)
 		                 FROM org_members m JOIN orgs o ON o.id = m.org_id WHERE m.user_id = u.id), '{}'),
+		       u.operator,
+		       coalesce((SELECT array_agg(i.provider || ':' || i.hint ORDER BY i.provider)
+		                 FROM user_identities i WHERE i.user_id = u.id), '{}'),
 		       (SELECT count(*) FROM memories x JOIN scopes s ON s.id = x.scope_id
 		        WHERE s.kind = 'user' AND s.user_id = u.id),
 		       (SELECT count(*) FROM memories x JOIN scopes s ON s.id = x.scope_id

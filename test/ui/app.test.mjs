@@ -233,3 +233,90 @@ test("a new key's MCP command names the workspace only for keys that need one", 
     else assert.ok(!text.includes("X-Ginkgo-Workspace"), kind);
   }
 });
+
+test("the sign-in links come from the server, as links, with the form as the other way in", async () => {
+  ctx.fetch = async (url) => url === "/auth/providers"
+    ? response(200, { providers: [{ name: "google", title: "Google" }, { name: "git<b>hub", title: "<i>GitHub</i>" }] })
+    : response(401, {});
+  await run(`showProviders("admin", "Use the admin token instead")`);
+  const [google, github] = byId.get("#providers").children;
+  assert.equal(byId.get("#providers").children.length, 2);
+  assert.equal(google.tagName, "A");
+  assert.equal(google.getAttribute("href"), "/auth/google/start?to=admin");
+  assert.equal(google.textContent, "Continue with Google");
+  assert.equal(google.children[0].tagName, "SVG"); // the provider's mark, from fixed paths
+  assert.equal(github.getAttribute("href"), "/auth/git%3Cb%3Ehub/start?to=admin");
+  assert.equal(github.textContent, "Continue with <i>GitHub</i>");
+  assert.equal(github.children.length, 1); // no mark for a name it doesn't know
+
+  // The token form folds behind a link, and opens on a click.
+  const fields = byId.get("#key-login");
+  const [divider, reveal] = byId.get("#login-alt").children;
+  assert.equal(fields.hidden, true);
+  assert.equal(divider.textContent, "or");
+  assert.equal(reveal.textContent, "Use the admin token instead");
+  reveal.listeners.click[0]();
+  assert.equal(fields.hidden, false);
+  assert.equal(reveal.hidden, true);
+
+  // Without sign-in, or with the server down, the form stands alone.
+  for (const f of [async () => response(404, {}), async () => { throw new Error("offline"); },
+    async () => ({ status: 200, ok: true, json: async () => { throw new SyntaxError("no"); } })]) {
+    ({ ctx, byId, run } = loadPage(["internal/api/ui/lib.js", "internal/api/ui/app.js"]));
+    ctx.fetch = f;
+    await run(`showProviders("admin", "x")`);
+    assert.equal(byId.has("#providers"), false);
+    assert.equal(byId.has("#key-login"), false); // never hidden
+  }
+});
+
+test("the users view links sign-ins, unlinks them and toggles operators", async () => {
+  const calls = [];
+  const ana = { handle: "ana", name: "", orgs: ["acme"], sign_ins: ["google:<b>ana</b>@acme.com"], operator: false,
+    user_memories: 1, user_workspace_memories: 2, created_at: "2026-12-01T10:00:00Z" };
+  const bob = { ...ana, handle: "bob", name: "Bob", sign_ins: [], operator: true };
+  ctx.fetch = async (url, init) => {
+    calls.push([init.method, url, init.body && JSON.parse(init.body)]);
+    if (url === "/admin/api/orgs") return response(200, { orgs: [] });
+    if (url === "/admin/api/users") return response(200, { users: [ana, bob] });
+    return response(200, {});
+  };
+  await run(`users(document.querySelector("#view"))`);
+  const view = byId.get("#view");
+  const all = [...view.walk()];
+  assert.ok(all.some((e) => e.textContent === "google:<b>ana</b>@acme.com" && e.tagName === "SPAN"));
+  const button = (label) => all.find((e) => e.tagName === "BUTTON" &&
+    (e.getAttribute("aria-label") === label || e.textContent === label));
+
+  await button("Unlink google:<b>ana</b>@acme.com").listeners.click[0]();
+  await button("Make operator").listeners.click[0]();
+  await button("Operator").listeners.click[0]();
+  const link = all.find((e) => e.tagName === "FORM" && e.textContent.includes("Link"));
+  const [who, provider, account] = link.children;
+  who.value = "bob"; provider.value = "github"; account.value = "bob-gh";
+  await link.listeners.submit[0]({ preventDefault() {} });
+
+  const writes = calls.filter(([m]) => m !== "GET");
+  assert.deepEqual(JSON.parse(JSON.stringify(writes)), [
+    ["DELETE", "/admin/api/users/ana/sign-ins/google", null],
+    ["POST", "/admin/api/users/ana/operator", { operator: true }],
+    ["POST", "/admin/api/users/bob/operator", { operator: false }],
+    ["POST", "/admin/api/users/bob/sign-ins", { provider: "github", account: "bob-gh" }],
+  ]);
+});
+
+test("the footer says who is signed in to /admin, and how", async () => {
+  for (const [who, name, via] of [
+    [{ via: "admin token" }, "Admin token", "full access"],
+    [{ via: "sign-in", handle: "ana" }, "@ana", "operator via Google or GitHub"],
+  ]) {
+    ({ ctx, byId, run } = loadPage(["internal/api/ui/lib.js", "internal/api/ui/app.js"]));
+    ctx.fetch = async (url) => url === "/admin/api/session" ? response(200, { ok: true, version: "v1", who })
+      : url === "/admin/api/orgs" ? response(200, { orgs: [] })
+        : url === "/admin/api/users" ? response(200, { users: [] }) : response(200, {});
+    await run("start()");
+    assert.equal(byId.get("#who").textContent, name);
+    assert.equal(byId.get("#who-via").textContent, via);
+    assert.equal(byId.get("#version").title, "v1");
+  }
+});

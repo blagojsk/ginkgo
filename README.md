@@ -102,7 +102,9 @@ see [docs/agents.md](docs/agents.md).
 
 ### Any MCP client
 
-Issue a key (operator UI or CLI) and point the client at `/mcp` with it. In Claude Code without the plugin:
+Clients that support MCP authorization (OAuth 2.1 with dynamic client registration) sign in through the browser like
+the plugin, when the server has [sign-in](#sign-in). Otherwise issue a key (operator UI or CLI) and point the client
+at `/mcp` with it. In Claude Code without the plugin:
 
 ```bash
 claude mcp add --transport http ginkgo https://memory.example.com/mcp \
@@ -162,26 +164,47 @@ fallback for typos. Words in the key weigh most, then tags, then content. Names 
 `code-style.indent` are matched by their parts.
 `deploy/provision.sh` enables pgvector if it is installed, for when an embedding source is chosen.
 
+## Sign-in
+
+Users sign in with Google or GitHub instead of copying keys: Claude Code and other MCP clients through ginkgo's own
+OAuth 2.1 server, people through `/app` and `/admin`. Nobody can register. The operator links each user to one
+account per provider, and only a linked account gets in:
+
+```bash
+ginkgod user link ana google ana@acme.com   # a verified Google email
+ginkgod user link ana github ana-gh         # a GitHub login
+ginkgod user operator ana on                # may sign in to /admin
+```
+
+The first sign-in binds the link to the provider's stable account id, so a later change of email or login, or
+someone else taking the old one over, changes nothing. To turn it on, create an OAuth app at each provider you want,
+with the callback `https://memory.example.com/auth/google/callback` (or `/auth/github/callback`), and set
+`GINKGO_PUBLIC_URL` and that provider's client id and secret (see [Configuration](#configuration)). Each MCP client
+gets its own credential, listed with the keys and revoked the same way; its access tokens last an hour and its
+refresh tokens 30 days. The design is [docs/design/sign-in.md](docs/design/sign-in.md).
+
 ## Your own memories
 
 Open the server's address (for example <http://127.0.0.1:8090>; `/` leads to
-`/app`) and paste one of your API keys to browse every memory you can read,
+`/app`) and sign in with Google or GitHub, or paste one of your API keys, to browse every memory you can read,
 your personal layers included: a list with search and filters by workspace,
 layer and tag, a detail drawer, an overview (counts per layer and scope,
 memories per day, top tags) and a tag graph. It is read-only, needs no admin
-token, and only takes user keys. The key is swapped for an HttpOnly session
-cookie that holds its hash, never kept in the browser, and revoking the key
-ends the session. The page reads through the same `/v1` handlers agents use,
+token, and only takes user keys. Either way you get an HttpOnly session
+cookie lasting at most 12 hours; the key is never kept in the browser, and
+revoking it ends the session. The page reads through the same `/v1` handlers agents use,
 under the same strict CSP and cross-site refusal as `/admin`.
 
 ## Operator UI
 
-Set `GINKGO_ADMIN_TOKEN` (32+ characters) to enable `/admin`: an overview per
+Set `GINKGO_ADMIN_TOKEN` (32+ characters), or set up [sign-in](#sign-in) and make a user an operator, to enable
+`/admin`: an overview per
 layer, shared-memory browser and editor, a tag graph, organizations, members,
 workspaces, users and API keys. The UI shows **counts only** for personal
 layers; it never displays their content. That is a display rule, not a wall:
-the operator runs the database and can mint keys, so they must be trusted. The token is exchanged for an HttpOnly
-session; the UI is served with a strict CSP and rejects cross-site writes.
+the operator runs the database and can mint keys, so they must be trusted. The token or the sign-in is exchanged for
+an HttpOnly session; the UI is served with a strict CSP and rejects cross-site writes. The Users page links sign-ins
+and grants `/admin`.
 
 ## CLI
 
@@ -197,6 +220,9 @@ ginkgod key create @ana laptop
 ginkgod key create acme/payments ci
 ginkgod key list
 ginkgod key revoke <id>
+ginkgod user link ana google ana@acme.com
+ginkgod user unlink ana google
+ginkgod user operator ana on
 ginkgod migrate
 ginkgod org remove-member acme ana
 ginkgod workspace remove-member acme/payments ana
@@ -239,6 +265,9 @@ Pushing a `v*` tag on `main` makes `.github/workflows/release.yml` publish stati
 | `GINKGO_ADDR` | `127.0.0.1:8090` | listen address |
 | `GINKGO_DB_MAX_CONNS` | `8` | pool size |
 | `GINKGO_ADMIN_TOKEN` | unset | enables `/admin` |
+| `GINKGO_PUBLIC_URL` | unset | the server's https origin, e.g. `https://memory.example.com`; needed for sign-in |
+| `GINKGO_GOOGLE_CLIENT_ID`, `GINKGO_GOOGLE_CLIENT_SECRET` | unset | enable sign-in with Google |
+| `GINKGO_GITHUB_CLIENT_ID`, `GINKGO_GITHUB_CLIENT_SECRET` | unset | enable sign-in with GitHub |
 
 ## Roadmap
 

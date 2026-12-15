@@ -57,7 +57,8 @@ func Pool(t testing.TB) *pgxpool.Pool {
 func Reset(t testing.TB, pool *pgxpool.Pool) {
 	t.Helper()
 	_, err := pool.Exec(context.Background(), `DROP TABLE IF EXISTS memories, api_keys, scopes,
-		workspace_members, workspaces, org_members, users, orgs, agents, spaces, schema_migrations CASCADE;
+		workspace_members, workspaces, org_members, users, orgs, agents, spaces, schema_migrations,
+		user_identities, oauth_clients, oauth_tokens, oauth_codes, sign_ins CASCADE;
 		CREATE EXTENSION IF NOT EXISTS pg_trgm`)
 	Must(t, err)
 }
