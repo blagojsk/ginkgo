@@ -44,7 +44,10 @@ function showLogin() {
 async function start() {
   try {
     const sess = await api("GET", "/admin/api/session");
-    $("#version").textContent = sess.version;
+    $("#version").textContent = $("#version").title = sess.version;
+    const op = sess.who && sess.who.handle;
+    $("#who").textContent = op ? "@" + op : "Admin token";
+    $("#who-via").textContent = op ? "operator via Google or GitHub" : "full access";
   } catch (e) {
     if (e instanceof Unauthorized) return;
     throw e;
@@ -70,6 +73,8 @@ $("#login-form").addEventListener("submit", async (ev) => {
     btn.disabled = false;
   }
 });
+
+showProviders("admin", "Use the admin token instead");
 
 $("#logout").addEventListener("click", async () => {
   await api("POST", "/admin/logout").catch(() => {});
@@ -219,7 +224,7 @@ function memRow(m, onChange) {
     h("div", { class: "mem-meta" },
       h("span", { class: "badge " + L.kind, text: L.label }),
       h("span", { text: m.scope }),
-      m.key ? h("span", { class: "chip key", text: "key: " + m.key }) : null,
+      m.key ? h("span", { class: "chip chip-key", text: "key: " + m.key }) : null,
       m.author ? h("span", { text: "by " + m.author }) : null,
       tags));
 }
@@ -286,12 +291,6 @@ function openModal(...kids) {
   append($("#modal"), kids);
   $("#modal").hidden = false;
   $("#modal-scrim").hidden = false;
-}
-function copyBtn(text) {
-  return h("button", { class: "btn btn-sm", text: "Copy", onclick: async (e) => {
-    try { await navigator.clipboard.writeText(text); e.target.textContent = "Copied"; }
-    catch { toast("Copy failed; select the text instead"); }
-  } });
 }
 const roleSel = (roles, value) => h("select", { "aria-label": "Role" }, roles.map((r) => h("option", { value: r, text: r, selected: r === value })));
 const userSel = (users, label = "Choose a user") => h("select", { "aria-label": "User", required: true },
@@ -378,25 +377,61 @@ async function users(view) {
     try { await api("POST", "/admin/api/users", { handle: handle.value, name: name.value }); toast("User created"); await users(view); }
     catch (err) { toast(err.message); }
   });
+  const act = (fn, msg) => async (e) => {
+    e && e.preventDefault();
+    try { await fn(); toast(msg); await users(view); } catch (err) { toast(err.message); }
+  };
+  const path = (u) => "/admin/api/users/" + encodeURIComponent(u.handle);
   const rows = state.org ? state.users.filter((u) => u.orgs.includes(state.org)) : state.users;
+  const signIns = (u) => h("td", {}, u.sign_ins.length ? u.sign_ins.map((s) => {
+    const provider = s.split(":")[0];
+    return h("span", { class: "chip chip-removable" }, h("span", { text: s }), h("button", {
+      class: "chip-x", type: "button", "aria-label": "Unlink " + s, title: "Unlink " + s, text: "×",
+      onclick: act(() => api("DELETE", path(u) + "/sign-ins/" + encodeURIComponent(provider)), "Sign-in unlinked"),
+    }));
+  }) : h("span", { class: "muted", text: "—" }));
+  const operator = (u) => h("td", {}, h("button", {
+    class: "btn btn-sm" + (u.operator ? " btn-primary" : ""), type: "button",
+    text: u.operator ? "Operator" : "Make operator",
+    onclick: act(() => api("POST", path(u) + "/operator", { operator: !u.operator }),
+      u.operator ? "No longer an operator" : "Now an operator"),
+  }));
   const table = rows.length ? h("table", {},
     h("thead", {}, h("tr", {}, h("th", { text: "User" }), h("th", { text: "Organizations" }),
-      h("th", { class: "num", text: "User layer" }), h("th", { class: "num", text: "User @ workspace" }), h("th", { text: "Created" }))),
+      h("th", { text: "Sign-ins" }), h("th", { text: "/admin" }), h("th", { class: "num", text: "User layer" }),
+      h("th", { class: "num", text: "User @ workspace" }), h("th", { text: "Created" }))),
     h("tbody", {}, rows.map((u) => h("tr", {},
       h("td", {}, h("b", { text: "@" + u.handle }), u.name ? h("span", { class: "muted", text: " " + u.name }) : null),
       h("td", { text: u.orgs.join(", ") || "—" }),
+      signIns(u),
+      operator(u),
       h("td", { class: "num", text: nf.format(u.user_memories) }),
       h("td", { class: "num", text: nf.format(u.user_workspace_memories) }),
       h("td", { class: "muted", text: dateFmt.format(new Date(u.created_at)) })))))
     : h("div", { class: "empty", text: "No users yet." });
+  const who = userSel(state.users);
+  const provider = h("select", { "aria-label": "Provider" },
+    [["google", "Google"], ["github", "GitHub"]].map(([value, text]) => h("option", { value, text })));
+  const account = h("input", {
+    type: "text", placeholder: "email or GitHub login", required: true, "aria-label": "Account", size: 22,
+  });
+  const link = h("form", { class: "inline-form" }, who, provider, account,
+    h("button", { class: "btn", type: "submit", text: "Link" }));
+  link.addEventListener("submit", act(() => api("POST", path({ handle: who.value }) + "/sign-ins",
+    { provider: provider.value, account: account.value }), "Sign-in linked"));
+  const head = (title, text) => h("div", { class: "card-head" },
+    h("div", {}, h("h2", { text: title }), h("p", { class: "muted small", text })));
   view.replaceChildren(
-    h("div", { class: "card" }, h("div", { class: "card-head" }, h("div", {}, h("h2", { text: "New user" }),
-      h("p", { class: "muted small", text: "Then add them to organizations and issue them an API key." }))), form),
+    h("div", { class: "card" }, head("New user",
+      "Then add them to organizations, and link the Google or GitHub account they sign in with."), form),
+    h("div", { class: "card" }, head("Link a sign-in", "Only linked accounts can sign in; nobody becomes a user by " +
+      "signing in. A Google account must have this verified email."), link),
     h("div", { class: "note", text: "Personal memory counts only: their content is private to each user." }),
     h("div", { class: "card" }, table));
 }
 
 // ------------------------------------------------------------------- keys --
+const keyType = (k) => k.type === "key" ? k.kind : k.type === "oauth" ? "MCP client" : "browser";
 async function keys(view) {
   await loadDirectory();
   const [data, wsPaths] = await Promise.all([api("GET", "/admin/api/keys"), orgWorkspaces(state.orgs.map((o) => o.slug))]);
@@ -422,7 +457,7 @@ async function keys(view) {
     h("thead", {}, h("tr", {}, h("th", { text: "Acts as" }), h("th", { text: "Kind" }), h("th", { text: "Name" }),
       h("th", { text: "Created" }), h("th", { text: "Status" }), h("th", {}))),
     h("tbody", {}, visible.map((k) => h("tr", {},
-      h("td", {}, h("b", { text: k.owner })), h("td", { class: "muted", text: k.kind }), h("td", { text: k.name }),
+      h("td", {}, h("b", { text: k.owner })), h("td", { class: "muted", text: keyType(k) }), h("td", { text: k.name }),
       h("td", { class: "muted", text: dateFmt.format(new Date(k.created_at)) }),
       h("td", {}, h("span", { class: "badge " + (k.revoked_at ? "revoked" : "active"), text: k.revoked_at ? "revoked" : "active" })),
       h("td", { class: "num" }, k.revoked_at ? null : h("button", { class: "btn btn-sm btn-danger", text: "Revoke", onclick: async () => {

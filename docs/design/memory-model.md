@@ -167,8 +167,8 @@ says nobody reads a user's L2/L4, so:
   mint a key for any user and runs the database.
 
 A user sees their own memories, personal layers included, at `/app`: they
-sign in with one of their own API keys, which the server swaps for a session
-cookie holding only the key's hash. The page reads through the same `/v1`
+sign in with a linked Google or GitHub account or one of their own API keys,
+and get a session cookie (see `sign-in.md`). The page reads through the same `/v1`
 handlers an agent calls (`me`, `list`, `get`, read-only), so it shows exactly
 what that key can read and nothing an operator screen shows.
 - **B2: full read with an audit log.** The operator can open any memory;

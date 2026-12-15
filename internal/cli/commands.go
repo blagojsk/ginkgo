@@ -36,6 +36,9 @@ var commands = map[string]struct {
 	"org add-member":          {4, orgAddMember},
 	"org remove-member":       {4, orgRemoveMember},
 	"user create":             {3, userCreate},
+	"user link":               {5, userLink},
+	"user unlink":             {4, userUnlink},
+	"user operator":           {4, userOperator},
 	"workspace create":        {3, workspaceCreate},
 	"workspace add-member":    {4, workspaceAddMember},
 	"workspace remove-member": {4, workspaceRemoveMember},
@@ -96,6 +99,26 @@ func userCreate(ctx context.Context, d deps, args []string) error {
 	}
 	fmt.Fprintln(d.stdout, "created user @"+u.Handle)
 	return nil
+}
+
+func userLink(ctx context.Context, d deps, args []string) error {
+	if err := d.st.LinkIdentity(ctx, handle(args[2]), args[3], args[4]); err != nil {
+		return err
+	}
+	fmt.Fprintf(d.stdout, "@%s may sign in with %s account %s\n", handle(args[2]), args[3], args[4])
+	return nil
+}
+
+func userUnlink(ctx context.Context, d deps, args []string) error {
+	return d.st.UnlinkIdentity(ctx, handle(args[2]), args[3])
+}
+
+func userOperator(ctx context.Context, d deps, args []string) error {
+	switch args[3] {
+	case "on", "off":
+		return d.st.SetOperator(ctx, handle(args[2]), args[3] == "on")
+	}
+	return errUsage
 }
 
 func workspaceCreate(ctx context.Context, d deps, args []string) error {

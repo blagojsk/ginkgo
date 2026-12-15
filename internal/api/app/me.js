@@ -37,6 +37,9 @@ async function start() {
     throw e;
   }
   $("#who").textContent = "@" + state.me.user;
+  // Browser sign-ins share one credential with this name (auth.SignIn); a key keeps the name it was given.
+  $("#who-via").textContent = state.me.key_name === "browser sign-in"
+    ? "via Google or GitHub" : `via key "${state.me.key_name}"`;
   $("#login").hidden = true;
   $("#app").hidden = false;
   route();
@@ -59,13 +62,15 @@ $("#login-form").addEventListener("submit", async (ev) => {
   }
 });
 
+showProviders("app", "Use an API key instead");
+
 $("#logout").addEventListener("click", async () => {
   await api("POST", "/app/logout").catch(() => {});
   showLogin();
 });
 
-const views = { overview, memories, graph };
-const titles = { overview: "My memories", memories: "Memories", graph: "Memory graph" };
+const views = { overview, memories, graph, connect };
+const titles = { overview: "My memories", memories: "Memories", graph: "Memory graph", connect: "Connect an agent" };
 let teardown = null;
 
 function route() {
@@ -197,6 +202,10 @@ async function overview(view) {
   append(view, [
     snap.truncated
       ? h("div", { class: "note", text: `Counting your newest ${nf.format(sum.total)} memories only.` }) : null,
+    sum.total ? null : h("div", { class: "card cta" }, h("div", {},
+      h("h2", { text: "No memories yet" }),
+      h("p", { class: "muted small", text: "Connect an agent and it will start remembering as you work." })),
+      h("a", { class: "btn btn-primary", href: "#/connect", text: "Connect an agent" })),
     h("div", { class: "tiles" },
       tile("Memories", sum.total, `${nf.format(sum.last24h)} in the last 24 h`, true),
       tile("Personal", mine, "user and user @ workspace: only you"),
@@ -284,7 +293,7 @@ function memRow(m) {
     h("div", { class: "mem-meta" },
       h("span", { class: "badge " + L.kind, text: L.label }),
       h("span", { text: m.scope }),
-      m.key ? h("span", { class: "chip key", text: "key: " + m.key }) : null,
+      m.key ? h("span", { class: "chip chip-key", text: "key: " + m.key }) : null,
       m.shadows ? h("span", { text: `overrides ${m.shadows}` }) : null,
       m.author ? h("span", { text: "by " + m.author }) : null,
       tags));
@@ -374,3 +383,35 @@ async function graph(view) {
 
 // ------------------------------------------------------------------- boot --
 start().catch((e) => { if (!(e instanceof Unauthorized)) console.error(e); });
+
+// --------------------------------------------------------------- connect --
+// How to point an agent at this server. Claude Code signs in through the browser when the server offers sign-in;
+// otherwise, and for clients without MCP authorization, an operator issues a key.
+async function connect(view) {
+  const url = location.origin + "/mcp";
+  const signIn = (await providerList()).length > 0;
+  const ws = Object.keys(state.me.workspaces || {}).find((w) => !w.startsWith("~/")) || "acme/payments";
+  const step = (n, title, ...body) => h("li", { class: "step" }, h("span", { class: "step-n", text: String(n) }),
+    h("div", { class: "step-body" }, h("b", { text: title }), ...body));
+  const keyCmd = `claude mcp add --transport http ginkgo ${url} --header "Authorization: Bearer <your key>"`;
+  view.replaceChildren(
+    h("div", { class: "card stack" },
+      h("div", {}, h("h2", { text: "Claude Code" }),
+        h("p", { class: "muted small", text: "The plugin adds the memory tools and the skills that use them." })),
+      h("ol", { class: "steps" },
+        step(1, "Install the plugin", copyBox("/plugin install ginkgo --marketplace blagojsk/ginkgo")),
+        step(2, "Enter this server's MCP endpoint when it asks", copyBox(url)),
+        signIn
+          ? step(3, "Sign in", h("p", { class: "muted small", text: "The first time Claude Code connects it opens " +
+            "your browser. Sign in with the same Google or GitHub account you use here, then allow Claude Code." }))
+          : step(3, "Use an API key", h("p", { class: "muted small", text: "This server has no Google or GitHub " +
+            "sign-in. Ask your operator for a key, and connect without the plugin:" }), copyBox(keyCmd))),
+      h("p", { class: "muted small", text: `Tell agents which workspace a repository uses with one line in its ` +
+        `CLAUDE.md or AGENTS.md: "ginkgo workspace: ${ws}".` })),
+    h("div", { class: "card stack" },
+      h("div", {}, h("h2", { text: "Other MCP clients" }),
+        h("p", { class: "muted small", text: (signIn ? "Clients that support MCP authorization sign in through " +
+          "the browser like Claude Code. Others, and scripts, " : "MCP clients ") +
+          "send an API key from your operator as Authorization: Bearer <key>." })),
+      copyBox(url)));
+}

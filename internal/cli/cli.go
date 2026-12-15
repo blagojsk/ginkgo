@@ -24,13 +24,16 @@ const usage = `usage:
   ginkgod org add-member <org> <user> [owner|admin|member]
   ginkgod org remove-member <org> <user>
   ginkgod user create <handle> [name]
+  ginkgod user link <user> google|github <email|login>  let that account sign in as the user
+  ginkgod user unlink <user> google|github
+  ginkgod user operator <user> on|off                 let the user sign in to /admin
   ginkgod workspace create <org>/<slug> [name]
   ginkgod workspace add-member <org>/<slug> <user> [writer|reader]
   ginkgod workspace remove-member <org>/<slug> <user>
   ginkgod key create @<user> <name>              key acting as the user
   ginkgod key create <org>[/<workspace>] <name>  org key, optionally pinned to a workspace
   ginkgod key revoke <key-id>
-  ginkgod key list`
+  ginkgod key list                                  keys, MCP clients and browser sign-ins`
 
 var errUsage = errors.New(usage)
 

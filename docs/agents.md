@@ -4,7 +4,9 @@ Claude Code users install the plugin (see the [README](../README.md#claude-code-
 to the same MCP endpoint, `https://memory.example.com/mcp`, with `Authorization: Bearer <key>`, and most of them can
 read the same skills.
 
-Keep the key in an environment variable such as `GINKGO_API_KEY`, never in a file you commit.
+Keep the key in an environment variable such as `GINKGO_API_KEY`, never in a file you commit. A client that supports
+MCP authorization (OAuth 2.1 with dynamic client registration) needs no key when the server has sign-in set up: leave
+the header out and it opens the browser to sign in with Google or GitHub.
 
 The snippets below follow each tool's documentation and have not all been tested against ginkgo. Client config
 formats change often; if one is out of date, please [open an issue](https://github.com/blagojsk/ginkgo/issues).

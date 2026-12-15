@@ -15,11 +15,16 @@
     <form id="login-form" class="login-card" autocomplete="off">
       <div class="brand brand-lg"><img src="leaf.svg" alt="" width="36" height="36"><span>ginkgo</span></div>
       <p class="muted">Your memories, in every layer you can read</p>
-      <label for="key">Your API key</label>
-      <input id="key" name="key" type="password" required autofocus spellcheck="false" placeholder="gk_…">
-      <p class="muted small">Swapped for a session cookie this page cannot read; the key is not kept in the browser.</p>
-      <p id="login-error" class="error" role="alert"></p>
-      <button class="btn btn-primary" type="submit">Sign in</button>
+      <div id="providers" class="providers"></div>
+      <div id="login-alt" class="login-alt"></div>
+      <div id="key-login" class="key-login">
+        <label for="key">Your API key</label>
+        <input id="key" name="key" type="password" required autofocus spellcheck="false" placeholder="gk_…">
+        <p class="muted small">Swapped for a session cookie this page cannot read; the key is not kept in the
+          browser.</p>
+        <p id="login-error" class="error" role="alert"></p>
+        <button class="btn btn-primary" type="submit">Sign in</button>
+      </div>
     </form>
   </main>
 
@@ -31,10 +36,13 @@
         <a href="#/overview" data-view="overview">Overview</a>
         <a href="#/memories" data-view="memories">Memories</a>
         <a href="#/graph" data-view="graph">Graph</a>
+        <a href="#/connect" data-view="connect">Connect an agent</a>
       </nav>
       <div class="sidebar-foot">
-        <span id="who" class="muted small"></span>
-        <button id="logout" class="btn btn-ghost btn-sm" type="button">Sign out</button>
+        <div class="who-row">
+          <div class="who"><span id="who" class="who-name"></span><span id="who-via" class="muted small"></span></div>
+          <button id="logout" class="btn btn-ghost btn-sm" type="button">Sign out</button>
+        </div>
       </div>
     </aside>
 
