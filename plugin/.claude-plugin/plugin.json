@@ -1,6 +1,6 @@
 {
   "name": "ginkgo",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Long-term memory for AI agents: a ginkgo connector plus skills for recall, remember and share.",
   "author": {
     "name": "The ginkgo authors",
@@ -8,7 +8,7 @@
   },
   "homepage": "https://blagojsk.github.io/ginkgo/",
   "repository": "https://github.com/blagojsk/ginkgo",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "privacyPolicyUrl": "https://github.com/blagojsk/ginkgo#privacy",
   "keywords": ["memory", "mcp", "agents", "postgresql"],
   "userConfig": {
