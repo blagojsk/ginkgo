@@ -1,8 +1,8 @@
 # ginkgo
 
-[![license: MIT][mit-badge]](LICENSE) [![Go][go-badge]](go.mod)
+[![license: Apache 2.0][license-badge]](LICENSE) [![Go][go-badge]](go.mod)
 
-[mit-badge]: https://img.shields.io/badge/license-MIT-green
+[license-badge]: https://img.shields.io/badge/license-Apache_2.0-green
 [go-badge]: https://img.shields.io/github/go-mod/go-version/blagojsk/ginkgo
 
 Long-term memory for AI agents. A single Go binary backed by PostgreSQL that
@@ -284,10 +284,10 @@ context, so they reach whichever model provider that agent uses.
 
 ## Support
 
-ginkgo is free and MIT licensed. Bugs and ideas go in [issues](https://github.com/blagojsk/ginkgo/issues), security
-reports as described in [SECURITY.md](SECURITY.md), and changes as in [CONTRIBUTING.md](CONTRIBUTING.md). If it's
-useful to you, [a coffee](https://buymeacoffee.com/blagojsk) keeps it maintained.
+ginkgo is free and Apache 2.0 licensed. Bugs and ideas go in [issues](https://github.com/blagojsk/ginkgo/issues),
+security reports as described in [SECURITY.md](SECURITY.md), and changes as in [CONTRIBUTING.md](CONTRIBUTING.md). If
+it's useful to you, [a coffee](https://buymeacoffee.com/blagojsk) keeps it maintained.
 
 ## License
 
-MIT
+[Apache License 2.0](LICENSE); see also [NOTICE](NOTICE).
