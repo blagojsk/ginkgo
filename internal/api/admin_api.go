@@ -42,6 +42,10 @@ type nameIn struct {
 	User   string `json:"user"`
 	Role   string `json:"role"`
 	Owner  string `json:"owner"`
+	// Linking a sign-in, and the operator flag.
+	Provider string `json:"provider"`
+	Account  string `json:"account"`
+	Operator bool   `json:"operator"`
 }
 
 // adminForm decodes the body and runs f, writing its result or error.
@@ -98,6 +102,23 @@ func (s *Server) adminUsers(w http.ResponseWriter, r *http.Request) {
 func (s *Server) adminCreateUser(w http.ResponseWriter, r *http.Request) {
 	s.adminForm(w, r, http.StatusCreated, func(in nameIn) (any, error) {
 		return s.Store.CreateUser(r.Context(), in.Handle, in.Name)
+	})
+}
+
+func (s *Server) adminLinkSignIn(w http.ResponseWriter, r *http.Request) {
+	s.adminForm(w, r, http.StatusOK, func(in nameIn) (any, error) {
+		return okBody, s.Store.LinkIdentity(r.Context(), r.PathValue("user"), in.Provider, in.Account)
+	})
+}
+
+func (s *Server) adminUnlinkSignIn(w http.ResponseWriter, r *http.Request) {
+	err := s.Store.UnlinkIdentity(r.Context(), r.PathValue("user"), r.PathValue("provider"))
+	s.respond(w, http.StatusOK, okBody, err)
+}
+
+func (s *Server) adminSetOperator(w http.ResponseWriter, r *http.Request) {
+	s.adminForm(w, r, http.StatusOK, func(in nameIn) (any, error) {
+		return okBody, s.Store.SetOperator(r.Context(), r.PathValue("user"), in.Operator)
 	})
 }
 

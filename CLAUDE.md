@@ -2,7 +2,8 @@
 
 Long-term memory for AI agents: one Go binary (`ginkgod`) on PostgreSQL, spoken to over MCP and a JSON HTTP API, with
 layered memory for users and organizations. The design is `docs/design/memory-model.md`; read it before touching
-access, search or precedence.
+access, search or precedence. Sign-in, OAuth and sessions are `docs/design/sign-in.md`; read it before touching
+`internal/auth` or credentials.
 
 ginkgo workspace: ~/ginkgo
 

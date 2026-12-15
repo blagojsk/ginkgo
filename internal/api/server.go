@@ -25,7 +25,15 @@ type Server struct {
 	Version string
 	// AdminToken enables the management UI at /admin. Empty = disabled.
 	AdminToken string
+	// Providers people sign in with (docs/design/sign-in.md). With none,
+	// sign-in and OAuth are off and only API keys work.
+	Providers []*auth.Provider
+	// PublicURL is the base URL browsers and MCP clients reach ginkgo at,
+	// such as https://memory.example.com; required with a provider.
+	PublicURL string
 }
+
+func (s *Server) signInEnabled() bool { return len(s.Providers) > 0 }
 
 // WorkspaceHeader sets a default workspace context for every call, so an
 // agent's MCP config can fix it once per project.
@@ -83,7 +91,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/app/", http.StatusFound)
 	})
-	if s.AdminToken != "" {
+	if s.signInEnabled() {
+		mux.Handle("/auth/", s.signInHandler())
+		oauth := s.oauthHandler()
+		mux.Handle("/.well-known/", oauth)
+		mux.Handle("/oauth/", oauth)
+	}
+	if s.AdminToken != "" || s.signInEnabled() {
 		admin := s.adminHandler()
 		mux.Handle("/admin", admin)
 		mux.Handle("/admin/", admin)
@@ -95,7 +109,11 @@ func (s *Server) requireKey(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if !ok {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="ginkgo"`)
+			challenge := `Bearer realm="ginkgo"`
+			if s.signInEnabled() {
+				challenge += `, resource_metadata="` + s.resourceMetadataURL() + `"`
+			}
+			w.Header().Set("WWW-Authenticate", challenge)
 			s.writeError(w, apperr.New(apperr.Unauthorized, "missing bearer token", nil))
 			return
 		}

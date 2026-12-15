@@ -13,6 +13,8 @@ type Principal struct {
 	OrgSlug     string `json:"org,omitempty"`
 	WorkspaceID string `json:"workspace_id,omitempty"` // org key pinned to a workspace
 	Workspace   string `json:"workspace,omitempty"`
+	// Operator lets a user who signed in from a browser into /admin.
+	Operator bool `json:"-"`
 }
 
 func (p *Principal) isUser() bool { return p.UserID != "" }
