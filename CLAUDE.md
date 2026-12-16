@@ -23,7 +23,7 @@ workspace above, on whatever server each contributor runs. Nothing there is shar
 - **Never put agent-written text into the DOM as HTML.** The web UIs (`/admin`, `/app`) build nodes with
   `createElement`/`textContent`.
 - **Never commit secrets or personal data**: env files, dumps, keys, real names or addresses. Examples use `acme`,
-  `ana`, `memory.example.com`. The one real name is the copyright holder's, in `NOTICE`.
+  `ana`, `memory.example.com`.
 
 ## Never, unless explicitly asked
 
