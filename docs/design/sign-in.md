@@ -139,7 +139,8 @@ open registration can't grow the database without bound.
 
 ```
 users           + operator boolean
-user_identities(user_id, provider, hint, subject NULL, bound_at)   -- provider: oidc; unique (provider, hint), (provider, subject)
+user_identities(user_id, provider, hint, subject NULL, bound_at)   -- unique (provider, hint), (provider, subject)
+                 -- provider: oidc; hint: the email; subject: issuer and sub
 oauth_clients  (id, name, redirect_uris)
 api_keys        + kind (key | oauth | web), client_id NULL; key_hash only for kind key
 oauth_tokens   (token_hash, key_id, kind access | refresh | session, expires_at, used_at)

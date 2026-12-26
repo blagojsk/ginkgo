@@ -404,8 +404,8 @@ async function connect(view) {
         signIn
           ? step(3, "Sign in", h("p", { class: "muted small", text: "The first time Claude Code connects it opens " +
             "your browser. Sign in with the same account you use here, then allow Claude Code." }))
-          : step(3, "Use an API key", h("p", { class: "muted small", text: "This server has no " +
-            "sign-in. Ask your operator for a key, and connect without the plugin:" }), copyBox(keyCmd))),
+          : step(3, "Use an API key", h("p", { class: "muted small", text: "This server has no sign-in. " +
+            "Ask your operator for a key, and connect without the plugin:" }), copyBox(keyCmd))),
       h("p", { class: "muted small", text: `Tell agents which workspace a repository uses with one line in its ` +
         `CLAUDE.md or AGENTS.md: "ginkgo workspace: ${ws}".` })),
     h("div", { class: "card stack" },
