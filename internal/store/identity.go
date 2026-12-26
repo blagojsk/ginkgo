@@ -1,6 +1,6 @@
 package store
 
-// Which Google or GitHub account may sign in as which user
+// Which account at an identity provider may sign in as which user
 // (docs/design/sign-in.md §3). Only the operator links accounts; signing in
 // never creates a user.
 
@@ -19,19 +19,19 @@ func normHandle(h string) string {
 	return strings.ToLower(strings.TrimPrefix(strings.TrimSpace(h), "@"))
 }
 
-func knownProvider(p string) bool { return p == "google" || p == "github" }
+func knownProvider(p string) bool { return p == "google" || p == "github" || p == "oidc" }
 
-// LinkIdentity lets the account with this verified email (google) or login
-// (github) sign in as the user. It replaces the user's earlier link for that
+// LinkIdentity lets the account with this verified email (google, oidc) or
+// login (github) sign in as the user. It replaces the user's earlier link for that
 // provider.
 func (s *Store) LinkIdentity(ctx context.Context, handle, provider, hint string) error {
 	handle, provider = normHandle(handle), strings.ToLower(strings.TrimSpace(provider))
 	hint = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(hint, "@")))
 	if !knownProvider(provider) {
-		return invalid("provider must be google or github", field("provider", "malformed"))
+		return invalid("provider must be google, github or oidc", field("provider", "malformed"))
 	}
 	if hint == "" || len(hint) > 320 {
-		return invalid("give the Google email or GitHub login to link", field("account", "malformed"))
+		return invalid("give the email (google, oidc) or login (github) to link", field("account", "malformed"))
 	}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var userID string

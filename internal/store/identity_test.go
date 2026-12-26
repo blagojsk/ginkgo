@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/blagojsk/ginkgo/internal/apperr"
@@ -44,6 +45,24 @@ func TestIdentities(t *testing.T) {
 	code(t, "no verified hint", err, apperr.Forbidden)
 	if u, err := w.st.ResolveIdentity(ctx, "github", "7", "ana-gh"); err != nil || u.Handle != "ana" {
 		t.Errorf("github: %+v, %v", u, err)
+	}
+
+	const sub = "https://id.example.com/realms/acme u-1" // an oidc subject comes after its issuer
+	testdb.Must(t, w.st.LinkIdentity(ctx, "bob", "OIDC", "Bob@Acme.com"))
+	_, err = w.st.ResolveIdentity(ctx, "google", "u-1", "bob@acme.com")
+	code(t, "linked at another provider", err, apperr.Forbidden)
+	if u, err := w.st.ResolveIdentity(ctx, "oidc", sub, "bob@acme.com"); err != nil || u.Handle != "bob" {
+		t.Errorf("oidc: %+v, %v", u, err)
+	}
+	if u, err := w.st.ResolveIdentity(ctx, "oidc", sub, ""); err != nil || u.Handle != "bob" {
+		t.Errorf("oidc, bound, no email: %+v, %v", u, err)
+	}
+	_, err = w.st.ResolveIdentity(ctx, "oidc", "https://other.example.com u-1", "bob@acme.com")
+	code(t, "the same subject at another issuer", err, apperr.Forbidden)
+	long := "https://id.example.com/" + strings.Repeat("i", 480) + " " + strings.Repeat("s", 255)
+	testdb.Must(t, w.st.LinkIdentity(ctx, "bob", "oidc", "bob@acme.com"))
+	if u, err := w.st.ResolveIdentity(ctx, "oidc", long, "bob@acme.com"); err != nil || u.Handle != "bob" {
+		t.Errorf("oidc, the longest subject: %+v, %v", u, err)
 	}
 
 	users, err := w.st.ListUsers(ctx)

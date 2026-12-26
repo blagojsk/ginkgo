@@ -98,6 +98,13 @@ func signInConfig(getenv func(string) string) ([]*auth.Provider, string, error) 
 			providers = append(providers, p.new(id, secret))
 		}
 	}
+	oidc, err := oidcConfig(getenv)
+	if err != nil {
+		return nil, "", err
+	}
+	if oidc != nil {
+		providers = append(providers, oidc)
+	}
 	public := strings.TrimRight(getenv("GINKGO_PUBLIC_URL"), "/")
 	if len(providers) == 0 {
 		return nil, public, nil
@@ -108,4 +115,32 @@ func signInConfig(getenv func(string) string) ([]*auth.Provider, string, error) 
 			"(e.g. https://memory.example.com)")
 	}
 	return providers, public, nil
+}
+
+// oidcConfig reads the OpenID Connect provider, or nil when none is set.
+func oidcConfig(getenv func(string) string) (*auth.Provider, error) {
+	issuer, id, secret := getenv("GINKGO_OIDC_ISSUER"), getenv("GINKGO_OIDC_CLIENT_ID"), getenv("GINKGO_OIDC_CLIENT_SECRET")
+	if issuer == "" && id == "" && secret == "" {
+		return nil, nil
+	}
+	if issuer == "" || id == "" || secret == "" {
+		return nil, errors.New("set GINKGO_OIDC_ISSUER, GINKGO_OIDC_CLIENT_ID and GINKGO_OIDC_CLIENT_SECRET, or none of them")
+	}
+	trustEmail := false
+	switch v := getenv("GINKGO_OIDC_TRUST_EMAIL"); v {
+	case "", "false":
+	case "true":
+		trustEmail = true
+	default:
+		return nil, fmt.Errorf("GINKGO_OIDC_TRUST_EMAIL must be true or false, not %q", v)
+	}
+	title := getenv("GINKGO_OIDC_NAME")
+	if title == "" {
+		title = "single sign-on"
+	}
+	p, err := auth.OIDC(issuer, id, secret, title, trustEmail)
+	if err != nil {
+		return nil, fmt.Errorf("GINKGO_OIDC_ISSUER: %w", err)
+	}
+	return p, nil
 }

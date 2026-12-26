@@ -47,7 +47,7 @@ async function start() {
     $("#version").textContent = $("#version").title = sess.version;
     const op = sess.who && sess.who.handle;
     $("#who").textContent = op ? "@" + op : "Admin token";
-    $("#who-via").textContent = op ? "operator via Google or GitHub" : "full access";
+    $("#who-via").textContent = op ? "operator via sign-in" : "full access";
   } catch (e) {
     if (e instanceof Unauthorized) return;
     throw e;
@@ -411,7 +411,8 @@ async function users(view) {
     : h("div", { class: "empty", text: "No users yet." });
   const who = userSel(state.users);
   const provider = h("select", { "aria-label": "Provider" },
-    [["google", "Google"], ["github", "GitHub"]].map(([value, text]) => h("option", { value, text })));
+    [["google", "Google"], ["github", "GitHub"], ["oidc", "OpenID Connect"]].map(([value, text]) =>
+      h("option", { value, text })));
   const account = h("input", {
     type: "text", placeholder: "email or GitHub login", required: true, "aria-label": "Account", size: 22,
   });
@@ -423,9 +424,9 @@ async function users(view) {
     h("div", {}, h("h2", { text: title }), h("p", { class: "muted small", text })));
   view.replaceChildren(
     h("div", { class: "card" }, head("New user",
-      "Then add them to organizations, and link the Google or GitHub account they sign in with."), form),
+      "Then add them to organizations, and link the account they sign in with."), form),
     h("div", { class: "card" }, head("Link a sign-in", "Only linked accounts can sign in; nobody becomes a user by " +
-      "signing in. A Google account must have this verified email."), link),
+      "signing in. For GitHub give the login, otherwise the verified email."), link),
     h("div", { class: "note", text: "Personal memory counts only: their content is private to each user." }),
     h("div", { class: "card" }, table));
 }

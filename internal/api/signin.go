@@ -1,6 +1,6 @@
 package api
 
-// Signing in with Google or GitHub, for /app, /admin and MCP clients
+// Signing in with an identity provider, for /app, /admin and MCP clients
 // (docs/design/sign-in.md). Served only when a provider is configured.
 
 import (
@@ -132,13 +132,18 @@ func (s *Server) startSignIn(w http.ResponseWriter, r *http.Request) {
 		f.Purpose = "oauth"
 		f.Request, _ = json.Marshal(req) // a struct of strings always encodes
 	}
+	ready, err := p.Ready(r.Context())
+	if err != nil {
+		s.notConfirmed(w, p, &f, err)
+		return
+	}
 	state, browser, err := s.Auth.StartFlow(r.Context(), f)
 	if err != nil {
 		s.failed(w, err)
 		return
 	}
 	setFlowCookie(w, r, browser, 600)
-	http.Redirect(w, r, p.AuthCodeURL(s.callbackURL(p), state, f.Verifier, f.Nonce), http.StatusFound)
+	http.Redirect(w, r, ready.AuthCodeURL(s.callbackURL(p), state, f.Verifier, f.Nonce), http.StatusFound)
 }
 
 // setFlowCookie binds a sign-in to this browser; maxAge -1 deletes it.
@@ -172,13 +177,14 @@ func (s *Server) finishSignIn(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := p.Exchange(ctx, q.Get("code"), f.Verifier, s.callbackURL(p), f.Nonce)
 	if err != nil {
-		s.Log.Warn("sign-in refused", "provider", p.Name, "err", err)
-		s.message(w, http.StatusBadGateway, "Sign-in failed", p.Title+" did not confirm who you are. Try again.",
-			backFor(f))
+		s.notConfirmed(w, p, f, err)
 		return
 	}
 	u, err := s.Store.ResolveIdentity(ctx, id.Provider, id.Subject, id.Hint)
 	if err != nil {
+		if id.Hint == "" { // the answer is only "not linked"; the operator needs the reason
+			s.Log.Warn("sign-in without a verified email matched no link", "provider", p.Name)
+		}
 		s.failed(w, err)
 		return
 	}
@@ -218,6 +224,13 @@ func (s *Server) consent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.approve(w, r, &c.Request, c.UserID)
+}
+
+// notConfirmed answers a sign-in the provider refused or couldn't be asked about.
+func (s *Server) notConfirmed(w http.ResponseWriter, p *auth.Provider, f *auth.Flow, err error) {
+	s.Log.Warn("sign-in refused", "provider", p.Name, "err", err)
+	s.message(w, http.StatusBadGateway, "Sign-in failed", p.Title+" did not confirm who you are. Try again.",
+		backFor(f))
 }
 
 func (s *Server) openSession(w http.ResponseWriter, r *http.Request, userID, cookie, path string) {

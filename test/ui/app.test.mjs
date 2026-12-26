@@ -293,6 +293,7 @@ test("the users view links sign-ins, unlinks them and toggles operators", async 
   await button("Operator").listeners.click[0]();
   const link = all.find((e) => e.tagName === "FORM" && e.textContent.includes("Link"));
   const [who, provider, account] = link.children;
+  assert.deepEqual(provider.children.map((o) => o.textContent), ["Google", "GitHub", "OpenID Connect"]);
   who.value = "bob"; provider.value = "github"; account.value = "bob-gh";
   await link.listeners.submit[0]({ preventDefault() {} });
 
@@ -308,7 +309,7 @@ test("the users view links sign-ins, unlinks them and toggles operators", async 
 test("the footer says who is signed in to /admin, and how", async () => {
   for (const [who, name, via] of [
     [{ via: "admin token" }, "Admin token", "full access"],
-    [{ via: "sign-in", handle: "ana" }, "@ana", "operator via Google or GitHub"],
+    [{ via: "sign-in", handle: "ana" }, "@ana", "operator via sign-in"],
   ]) {
     ({ ctx, byId, run } = loadPage(["internal/api/ui/lib.js", "internal/api/ui/app.js"]));
     ctx.fetch = async (url) => url === "/admin/api/session" ? response(200, { ok: true, version: "v1", who })

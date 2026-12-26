@@ -1,7 +1,7 @@
 package api
 
-// The user's own view, at /app: a user signs in with Google or GitHub, or with
-// one of their API keys, and browses every memory they can read, personal
+// The user's own view, at /app: a user signs in with a provider, or with one
+// of their API keys, and browses every memory they can read, personal
 // layers included. Either way they get a session token (auth.SessionTTL) in an
 // HttpOnly, SameSite=Strict cookie; the database keeps only its hash, and each
 // request resolves it again, so revoking the key or the browser sign-in ends

@@ -1,7 +1,8 @@
 package auth
 
-// Signing in with Google or GitHub (docs/design/sign-in.md §5). Each provider
-// is an OAuth authorization-code flow with PKCE, spoken with net/http.
+// Signing in with Google, GitHub or an OpenID Connect provider
+// (docs/design/sign-in.md §5). Each is an OAuth authorization-code flow with
+// PKCE, spoken with net/http.
 
 import (
 	"context"
@@ -21,23 +22,27 @@ import (
 // Identity is who a provider says signed in.
 type Identity struct {
 	Provider string
-	Subject  string // the provider's stable id for the account
-	Hint     string // verified email (Google) or login (GitHub), lowercased; "" if unverified
+	Subject  string // the provider's stable id for the account; for oidc, after its issuer and a space
+	Hint     string // verified email (Google, oidc) or login (GitHub), lowercased; "" if unverified
 }
 
 // Provider is an identity provider ginkgo signs users in with.
 type Provider struct {
-	Name         string // google | github
+	Name         string // google | github | oidc
 	Title        string // shown on the sign-in button
 	ClientID     string
 	ClientSecret string
 	AuthURL      string
 	TokenURL     string
 	UserURL      string   // GitHub: the API that names the user
-	Issuers      []string // Google: accepted ID token issuers
+	Issuers      []string // Google, oidc: accepted ID token issuers
 	Scope        string
+	KeysURL      string // oidc: the keys ID tokens are signed with
+	BasicAuth    bool   // oidc: send the client secret in the Authorization header, not the form
+	TrustEmail   bool   // oidc: take an email whose verification the ID token doesn't mention as verified
 	HTTP         *http.Client
 	Now          func() time.Time
+	discovered   *discovery // oidc, until Ready
 }
 
 // Google signs in with a Google account.
@@ -61,7 +66,7 @@ func GitHub(clientID, secret string) *Provider {
 	}
 }
 
-// AuthCodeURL is where to send the browser to sign in.
+// AuthCodeURL is where to send the browser to sign in, for a Ready provider.
 func (p *Provider) AuthCodeURL(redirectURI, state, verifier, nonce string) string {
 	q := url.Values{
 		"client_id": {p.ClientID}, "redirect_uri": {redirectURI}, "response_type": {"code"}, "state": {state},
@@ -73,7 +78,7 @@ func (p *Provider) AuthCodeURL(redirectURI, state, verifier, nonce string) strin
 	if len(p.Issuers) > 0 {
 		q.Set("nonce", nonce)
 	}
-	return p.AuthURL + "?" + q.Encode()
+	return withQuery(p.AuthURL, q)
 }
 
 // ErrProvider means the provider refused or answered something ginkgo can't
@@ -86,6 +91,10 @@ func providerErr(format string, args ...any) error {
 
 // Exchange trades the code the browser brought back for the identity.
 func (p *Provider) Exchange(ctx context.Context, code, verifier, redirectURI, nonce string) (*Identity, error) {
+	p, err := p.Ready(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var tok struct {
 		AccessToken string `json:"access_token"`
 		IDToken     string `json:"id_token"`
@@ -93,10 +102,17 @@ func (p *Provider) Exchange(ctx context.Context, code, verifier, redirectURI, no
 	}
 	form := url.Values{
 		"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {redirectURI},
-		"client_id": {p.ClientID}, "client_secret": {p.ClientSecret}, "code_verifier": {verifier},
+		"code_verifier": {verifier},
+	}
+	if !p.BasicAuth {
+		form.Set("client_id", p.ClientID)
+		form.Set("client_secret", p.ClientSecret)
 	}
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.TokenURL, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if p.BasicAuth { // RFC 6749 §2.3.1: both parts form-encoded first
+		req.SetBasicAuth(url.QueryEscape(p.ClientID), url.QueryEscape(p.ClientSecret))
+	}
 	if err := p.do(req, &tok); err != nil {
 		return nil, err
 	}
@@ -104,31 +120,38 @@ func (p *Provider) Exchange(ctx context.Context, code, verifier, redirectURI, no
 		return nil, providerErr("token: %s", tok.Error)
 	}
 	if len(p.Issuers) > 0 {
-		return p.fromIDToken(tok.IDToken, nonce)
+		return p.fromIDToken(ctx, tok.IDToken, nonce)
 	}
 	return p.fromUserAPI(ctx, tok.AccessToken)
 }
 
-// fromIDToken reads Google's ID token. It came straight from the token
+// fromIDToken reads an ID token. Google's came straight from its token
 // endpoint over TLS, which OIDC Core §3.1.3.7 accepts in place of checking the
-// signature; the claims are still checked.
-func (p *Provider) fromIDToken(idToken, nonce string) (*Identity, error) {
+// signature; a configured provider's signature is checked. The claims are
+// checked for both.
+func (p *Provider) fromIDToken(ctx context.Context, idToken, nonce string) (*Identity, error) {
 	parts := strings.Split(idToken, ".")
 	if len(parts) != 3 {
 		return nil, providerErr("no ID token")
+	}
+	if p.KeysURL != "" {
+		if err := p.checkSignature(ctx, parts[0], parts[1], parts[2]); err != nil {
+			return nil, err
+		}
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
 		return nil, providerErr("ID token: %v", err)
 	}
 	var c struct {
-		Iss           string `json:"iss"`
-		Aud           string `json:"aud"`
-		Exp           int64  `json:"exp"`
-		Nonce         string `json:"nonce"`
-		Sub           string `json:"sub"`
-		Email         string `json:"email"`
-		EmailVerified bool   `json:"email_verified"`
+		Iss           string   `json:"iss"`
+		Aud           audience `json:"aud"`
+		Azp           string   `json:"azp"`
+		Exp           int64    `json:"exp"`
+		Nonce         string   `json:"nonce"`
+		Sub           string   `json:"sub"`
+		Email         string   `json:"email"`
+		EmailVerified *bool    `json:"email_verified"`
 	}
 	if err := json.Unmarshal(raw, &c); err != nil {
 		return nil, providerErr("ID token: %v", err)
@@ -136,17 +159,25 @@ func (p *Provider) fromIDToken(idToken, nonce string) (*Identity, error) {
 	switch {
 	case !slices.Contains(p.Issuers, c.Iss):
 		return nil, providerErr("ID token from %q", c.Iss)
-	case c.Aud != p.ClientID:
+	case !slices.Contains(c.Aud, p.ClientID), len(c.Aud) > 1 && c.Azp != p.ClientID:
 		return nil, providerErr("ID token for another client")
 	case p.now().Unix() >= c.Exp:
 		return nil, providerErr("ID token expired")
 	case c.Nonce != nonce:
 		return nil, providerErr("ID token nonce mismatch")
-	case c.Sub == "":
-		return nil, providerErr("ID token without a subject")
+	case c.Sub == "" || len(c.Sub) > 255:
+		return nil, providerErr("ID token without a usable subject")
 	}
 	id := &Identity{Provider: p.Name, Subject: c.Sub}
-	if c.EmailVerified {
+	if p.Name == OIDCName {
+		// A subject is unique only within its issuer, and the issuer is configuration that can change.
+		id.Subject = c.Iss + " " + c.Sub
+	}
+	verified := p.TrustEmail // what the provider says, if it does, comes first
+	if c.EmailVerified != nil {
+		verified = *c.EmailVerified
+	}
+	if verified {
 		id.Hint = strings.ToLower(c.Email)
 	}
 	return id, nil
