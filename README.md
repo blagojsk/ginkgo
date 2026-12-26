@@ -166,27 +166,51 @@ fallback for typos. Words in the key weigh most, then tags, then content. Names 
 
 ## Sign-in
 
-Users sign in with Google or GitHub instead of copying keys: Claude Code and other MCP clients through ginkgo's own
-OAuth 2.1 server, people through `/app` and `/admin`. Nobody can register. The operator links each user to one
-account per provider, and only a linked account gets in:
+Users sign in with an OpenID Connect provider you choose, such as your company login, instead of copying keys: Claude
+Code and other MCP clients through ginkgo's own OAuth 2.1 server, people through `/app` and `/admin`. Nobody can
+register. The operator links each user to one account at the provider, and only a linked account gets in:
 
 ```bash
-ginkgod user link ana google ana@acme.com   # a verified Google email
-ginkgod user link ana github ana-gh         # a GitHub login
-ginkgod user operator ana on                # may sign in to /admin
+ginkgod user link ana oidc ana@acme.com   # the email the provider has verified for this account
+ginkgod user operator ana on              # may sign in to /admin
 ```
 
-The first sign-in binds the link to the provider's stable account id, so a later change of email or login, or
-someone else taking the old one over, changes nothing. To turn it on, create an OAuth app at each provider you want,
-with the callback `https://memory.example.com/auth/google/callback` (or `/auth/github/callback`), and set
-`GINKGO_PUBLIC_URL` and that provider's client id and secret (see [Configuration](#configuration)). Each MCP client
-gets its own credential, listed with the keys and revoked the same way; its access tokens last an hour and its
-refresh tokens 30 days. The design is [docs/design/sign-in.md](docs/design/sign-in.md).
+The first sign-in binds the link to the provider's stable account id, so a later change of email, or someone else
+taking the old address over, changes nothing. Each MCP client gets its own credential, listed with the keys and
+revoked the same way; its access tokens last an hour and its refresh tokens 30 days. The design is
+[docs/design/sign-in.md](docs/design/sign-in.md).
+
+To turn it on, register ginkgo at the provider as a confidential web client (authorization code flow, PKCE with S256,
+scopes `openid email`, ID tokens signed with RS256) with the callback
+`https://memory.example.com/auth/oidc/callback`, and set:
+
+```bash
+GINKGO_PUBLIC_URL=https://memory.example.com
+# Exactly as the provider's discovery document spells it, path and final slash included
+GINKGO_OIDC_ISSUER=https://id.example.com/realms/acme
+GINKGO_OIDC_CLIENT_ID=...
+GINKGO_OIDC_CLIENT_SECRET=...
+# The button says "Continue with Acme SSO"
+GINKGO_OIDC_NAME="Acme SSO"
+```
+
+ginkgo reads `<issuer>/.well-known/openid-configuration` when someone signs in, not at start: while the provider is
+down, only signing in fails, and keys, sessions and connected MCP clients keep working.
+
+- **Unverified emails.** A first sign-in binds a link only if the ID token says `email_verified: true`. Some providers
+  never send that claim; the first sign-in is then refused and the log says "without a verified email". If you know
+  that yours verifies every email it sends, set `GINKGO_OIDC_TRUST_EMAIL=true`. Don't set it for a provider where
+  people can type in an address themselves: they could claim a link meant for someone else. `email_verified: false` is
+  never accepted.
+- **Changing provider.** A bound link belongs to one issuer. After changing `GINKGO_OIDC_ISSUER`, or when the provider
+  gives a person a new account id, run `ginkgod user link` again.
+- **Roles and leavers.** Groups and roles the provider sends are ignored. Removing someone there stops new sign-ins,
+  not the sessions and MCP clients they already have: revoke those with their keys.
 
 ## Your own memories
 
 Open the server's address (for example <http://127.0.0.1:8090>; `/` leads to
-`/app`) and sign in with Google or GitHub, or paste one of your API keys, to browse every memory you can read,
+`/app`) and sign in, or paste one of your API keys, to browse every memory you can read,
 your personal layers included: a list with search and filters by workspace,
 layer and tag, a detail drawer, an overview (counts per layer and scope,
 memories per day, top tags) and a tag graph. It is read-only, needs no admin
@@ -220,8 +244,8 @@ ginkgod key create @ana laptop
 ginkgod key create acme/payments ci
 ginkgod key list
 ginkgod key revoke <id>
-ginkgod user link ana google ana@acme.com
-ginkgod user unlink ana google
+ginkgod user link ana oidc ana@acme.com
+ginkgod user unlink ana oidc
 ginkgod user operator ana on
 ginkgod migrate
 ginkgod org remove-member acme ana
@@ -266,8 +290,9 @@ Pushing a `v*` tag on `main` makes `.github/workflows/release.yml` publish stati
 | `GINKGO_DB_MAX_CONNS` | `8` | pool size |
 | `GINKGO_ADMIN_TOKEN` | unset | enables `/admin` |
 | `GINKGO_PUBLIC_URL` | unset | the server's https origin, e.g. `https://memory.example.com`; needed for sign-in |
-| `GINKGO_GOOGLE_CLIENT_ID`, `GINKGO_GOOGLE_CLIENT_SECRET` | unset | enable sign-in with Google |
-| `GINKGO_GITHUB_CLIENT_ID`, `GINKGO_GITHUB_CLIENT_SECRET` | unset | enable sign-in with GitHub |
+| `GINKGO_OIDC_ISSUER`, `GINKGO_OIDC_CLIENT_ID`, `GINKGO_OIDC_CLIENT_SECRET` | unset | enable [sign-in](#sign-in) with that OpenID Connect provider |
+| `GINKGO_OIDC_NAME` | `single sign-on` | the provider's name on the sign-in button |
+| `GINKGO_OIDC_TRUST_EMAIL` | `false` | `true` accepts its emails when it doesn't say whether they are verified |
 
 ## Roadmap
 

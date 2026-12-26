@@ -1,7 +1,7 @@
 package api
 
 // Management UI and its API, mounted under /admin when an admin token or a
-// sign-in provider is configured. An operator signs in with Google or GitHub
+// sign-in provider is configured. An operator signs in with the provider
 // (users marked operator) or with the admin token, the way in before any
 // sign-in is set up. The token is exchanged for a random in-memory session,
 // a sign-in for a database session; both ride in an HttpOnly,

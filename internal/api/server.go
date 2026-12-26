@@ -25,15 +25,15 @@ type Server struct {
 	Version string
 	// AdminToken enables the management UI at /admin. Empty = disabled.
 	AdminToken string
-	// Providers people sign in with (docs/design/sign-in.md). With none,
+	// Provider people sign in with (docs/design/sign-in.md). When nil,
 	// sign-in and OAuth are off and only API keys work.
-	Providers []*auth.Provider
+	Provider *auth.Provider
 	// PublicURL is the base URL browsers and MCP clients reach ginkgo at,
-	// such as https://memory.example.com; required with a provider.
+	// such as https://memory.example.com; required with Provider.
 	PublicURL string
 }
 
-func (s *Server) signInEnabled() bool { return len(s.Providers) > 0 }
+func (s *Server) signInEnabled() bool { return s.Provider != nil }
 
 // WorkspaceHeader sets a default workspace context for every call, so an
 // agent's MCP config can fix it once per project.

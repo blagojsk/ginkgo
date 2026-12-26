@@ -25,7 +25,7 @@ func serve(ctx context.Context, d deps, _ []string) error {
 		return fmt.Errorf("GINKGO_ADMIN_TOKEN must be at least %d characters (try: openssl rand -base64 36)",
 			api.MinAdminTokenLen)
 	}
-	providers, publicURL, err := signInConfig(d.getenv)
+	provider, publicURL, err := signInConfig(d.getenv)
 	if err != nil {
 		return err
 	}
@@ -42,7 +42,7 @@ func serve(ctx context.Context, d deps, _ []string) error {
 	}
 	log := slog.New(slog.NewJSONHandler(d.stderr, nil))
 	s := &api.Server{Store: d.st, Auth: d.au, Log: log, Version: version.Get().Version, AdminToken: adminToken,
-		Providers: providers, PublicURL: publicURL}
+		Provider: provider, PublicURL: publicURL}
 	srv := &http.Server{
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -81,31 +81,36 @@ func serve(ctx context.Context, d deps, _ []string) error {
 	return err
 }
 
-// signInConfig reads the sign-in providers and the public URL from the
+// signInConfig reads the sign-in provider and the public URL from the
 // environment (docs/design/sign-in.md §6). With no provider, sign-in is off.
-func signInConfig(getenv func(string) string) ([]*auth.Provider, string, error) {
-	var providers []*auth.Provider
-	for _, p := range []struct {
-		env string
-		new func(id, secret string) *auth.Provider
-	}{{"GOOGLE", auth.Google}, {"GITHUB", auth.GitHub}} {
-		id, secret := getenv("GINKGO_"+p.env+"_CLIENT_ID"), getenv("GINKGO_"+p.env+"_CLIENT_SECRET")
-		if (id == "") != (secret == "") {
-			return nil, "", fmt.Errorf("set both GINKGO_%[1]s_CLIENT_ID and GINKGO_%[1]s_CLIENT_SECRET, or neither",
-				p.env)
-		}
-		if id != "" {
-			providers = append(providers, p.new(id, secret))
-		}
-	}
+func signInConfig(getenv func(string) string) (*auth.Provider, string, error) {
 	public := strings.TrimRight(getenv("GINKGO_PUBLIC_URL"), "/")
-	if len(providers) == 0 {
+	issuer, id, secret := getenv("GINKGO_OIDC_ISSUER"), getenv("GINKGO_OIDC_CLIENT_ID"), getenv("GINKGO_OIDC_CLIENT_SECRET")
+	if issuer == "" && id == "" && secret == "" {
 		return nil, public, nil
+	}
+	if issuer == "" || id == "" || secret == "" {
+		return nil, "", errors.New("set GINKGO_OIDC_ISSUER, GINKGO_OIDC_CLIENT_ID and GINKGO_OIDC_CLIENT_SECRET, or none of them")
+	}
+	title := getenv("GINKGO_OIDC_NAME")
+	if title == "" {
+		title = "single sign-on"
+	}
+	p, err := auth.NewProvider(issuer, id, secret, title)
+	if err != nil {
+		return nil, "", fmt.Errorf("GINKGO_OIDC_ISSUER: %w", err)
+	}
+	switch v := getenv("GINKGO_OIDC_TRUST_EMAIL"); v {
+	case "", "false":
+	case "true":
+		p.TrustEmail = true
+	default:
+		return nil, "", fmt.Errorf("GINKGO_OIDC_TRUST_EMAIL must be true or false, not %q", v)
 	}
 	u, err := url.Parse(public)
 	if err != nil || u.Host == "" || u.Path != "" || u.RawQuery != "" || !auth.ValidRedirectURI(public) {
 		return nil, "", errors.New("sign-in needs GINKGO_PUBLIC_URL, the https URL people reach ginkgo at " +
 			"(e.g. https://memory.example.com)")
 	}
-	return providers, public, nil
+	return p, public, nil
 }

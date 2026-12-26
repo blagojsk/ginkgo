@@ -39,7 +39,7 @@ async function start() {
   $("#who").textContent = "@" + state.me.user;
   // Browser sign-ins share one credential with this name (auth.SignIn); a key keeps the name it was given.
   $("#who-via").textContent = state.me.key_name === "browser sign-in"
-    ? "via Google or GitHub" : `via key "${state.me.key_name}"`;
+    ? "via sign-in" : `via key "${state.me.key_name}"`;
   $("#login").hidden = true;
   $("#app").hidden = false;
   route();
@@ -403,9 +403,9 @@ async function connect(view) {
         step(2, "Enter this server's MCP endpoint when it asks", copyBox(url)),
         signIn
           ? step(3, "Sign in", h("p", { class: "muted small", text: "The first time Claude Code connects it opens " +
-            "your browser. Sign in with the same Google or GitHub account you use here, then allow Claude Code." }))
-          : step(3, "Use an API key", h("p", { class: "muted small", text: "This server has no Google or GitHub " +
-            "sign-in. Ask your operator for a key, and connect without the plugin:" }), copyBox(keyCmd))),
+            "your browser. Sign in with the same account you use here, then allow Claude Code." }))
+          : step(3, "Use an API key", h("p", { class: "muted small", text: "This server has no sign-in. " +
+            "Ask your operator for a key, and connect without the plugin:" }), copyBox(keyCmd))),
       h("p", { class: "muted small", text: `Tell agents which workspace a repository uses with one line in its ` +
         `CLAUDE.md or AGENTS.md: "ginkgo workspace: ${ws}".` })),
     h("div", { class: "card stack" },

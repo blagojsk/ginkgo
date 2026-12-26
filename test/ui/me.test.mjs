@@ -224,11 +224,11 @@ test("the sign-in form offers the server's providers for /app", async () => {
   ctx.fetch = async (url, init) => {
     assert.equal(url, "/auth/providers");
     assert.equal(init.credentials, "same-origin");
-    return response(200, { providers: [{ name: "github", title: "GitHub" }] });
+    return response(200, { providers: [{ name: "oidc", title: "Acme SSO" }] });
   };
   await run(`showProviders("app", "Use an API key instead")`);
-  const [github] = byId.get("#providers").children;
-  assert.equal(github.getAttribute("href"), "/auth/github/start?to=app");
+  const [link] = byId.get("#providers").children;
+  assert.equal(link.getAttribute("href"), "/auth/oidc/start?to=app");
   assert.equal(byId.get("#key-login").hidden, true);
   assert.equal(byId.get("#login-alt").children[1].textContent, "Use an API key instead");
 });
@@ -236,7 +236,7 @@ test("the sign-in form offers the server's providers for /app", async () => {
 test("the connect view gives the endpoint and the steps, by whether the server offers sign-in", async () => {
   run(`state.me = ${JSON.stringify(me)}`);
   for (const [providers, want, not] of [
-    [[{ name: "google", title: "Google" }], "Sign in", "Use an API key"],
+    [[{ name: "oidc", title: "Acme SSO" }], "Sign in", "Use an API key"],
     [null, "Use an API key", "Sign in"],
   ]) {
     ctx.fetch = async (url) => providers ? response(200, { providers }) : response(404, {});

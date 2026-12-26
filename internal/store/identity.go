@@ -1,6 +1,6 @@
 package store
 
-// Which Google or GitHub account may sign in as which user
+// Which account at an identity provider may sign in as which user
 // (docs/design/sign-in.md §3). Only the operator links accounts; signing in
 // never creates a user.
 
@@ -19,19 +19,16 @@ func normHandle(h string) string {
 	return strings.ToLower(strings.TrimPrefix(strings.TrimSpace(h), "@"))
 }
 
-func knownProvider(p string) bool { return p == "google" || p == "github" }
-
-// LinkIdentity lets the account with this verified email (google) or login
-// (github) sign in as the user. It replaces the user's earlier link for that
+// LinkIdentity lets the account with this verified email sign in as the user. It replaces the user's earlier link for that
 // provider.
 func (s *Store) LinkIdentity(ctx context.Context, handle, provider, hint string) error {
 	handle, provider = normHandle(handle), strings.ToLower(strings.TrimSpace(provider))
-	hint = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(hint, "@")))
-	if !knownProvider(provider) {
-		return invalid("provider must be google or github", field("provider", "malformed"))
+	hint = strings.ToLower(strings.TrimSpace(hint))
+	if provider != "oidc" {
+		return invalid("provider must be oidc", field("provider", "malformed"))
 	}
-	if hint == "" || len(hint) > 320 {
-		return invalid("give the Google email or GitHub login to link", field("account", "malformed"))
+	if !strings.Contains(hint, "@") || len(hint) > 320 {
+		return invalid("give the email address of the account to link", field("account", "malformed"))
 	}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var userID string
@@ -56,7 +53,8 @@ func (s *Store) LinkIdentity(ctx context.Context, handle, provider, hint string)
 	return err
 }
 
-// UnlinkIdentity stops the user signing in with that provider.
+// UnlinkIdentity stops the user signing in with that provider. It also
+// clears links left from providers ginkgo no longer has.
 func (s *Store) UnlinkIdentity(ctx context.Context, handle, provider string) error {
 	tag, err := s.pool.Exec(ctx, `DELETE FROM user_identities i USING users u
 		WHERE u.id = i.user_id AND u.handle = $1 AND i.provider = $2`,

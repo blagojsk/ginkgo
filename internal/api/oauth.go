@@ -113,8 +113,8 @@ type pendingConsent struct {
 	UserID  string       `json:"user_id"`
 }
 
-// authorize shows which program asks for access, with a sign-in button per
-// provider; signing in approves it.
+// authorize shows which program asks for access, with a sign-in
+// button; the user is asked to approve it once signed in.
 func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	req, ok := s.authorizeRequest(w, r, q)
@@ -122,11 +122,8 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, _ := url.Parse(req.RedirectURI) // registered, so it parses
-	var buttons []button
-	for _, p := range s.Providers {
-		buttons = append(buttons, button{Name: p.Name, Title: p.Title, URL: startURL(p, q)})
-	}
-	s.render(w, http.StatusOK, "consent", map[string]any{"Client": req.Client, "Host": u.Host, "Providers": buttons})
+	s.render(w, http.StatusOK, "consent", map[string]string{"Client": req.Client, "Host": u.Host,
+		"Provider": s.Provider.Title, "SignIn": "/auth/oidc/start?" + q.Encode()})
 }
 
 // authorizeRequest checks an authorization request. A bad client or redirect
