@@ -1,7 +1,7 @@
 package api
 
-// Signing in with an identity provider, for /app, /admin and MCP clients
-// (docs/design/sign-in.md). Served only when a provider is configured.
+// Signing in with the identity provider, for /app, /admin and MCP clients
+// (docs/design/sign-in.md). Served only when one is configured.
 
 import (
 	"encoding/json"
@@ -33,11 +33,8 @@ var pages = template.Must(template.New("").Parse(`
 {{define "consent"}}{{template "head"}}
 <p><strong>{{.Client}}</strong> wants to use your ginkgo memories as you: read them, and write new ones.</p>
 <p class="muted small">Sign in first; you will then be asked to allow it.</p>
-<div class="providers">{{range .Providers}}<a class="btn btn-provider" href="{{.URL}}">
-{{- if eq .Name "google"}}{{template "logo-google"}}{{else if eq .Name "github"}}{{template "logo-github"}}{{end -}}
-<span>Continue with {{.Title}}</span></a>{{end}}</div>{{template "foot"}}{{end}}
-{{define "logo-google"}}<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>{{end}}
-{{define "logo-github"}}<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>{{end}}
+<div class="providers"><a class="btn btn-provider" href="{{.SignIn}}"><span>Continue with {{.Provider}}</span></a></div>
+{{template "foot"}}{{end}}
 {{define "approve"}}{{template "head"}}<p>Signed in as <strong>@{{.Handle}}</strong>.</p>
 <p>Allow <strong>{{.Client}}</strong> to use your ginkgo memories as you: read them, and write new ones?</p>
 <p class="muted small">If you allow it, your browser returns to {{.Host}}. Revoke it any time with your keys.</p>
@@ -48,8 +45,6 @@ var pages = template.Must(template.New("").Parse(`
 {{define "message"}}{{template "head"}}<h2>{{.Title}}</h2><p class="muted">{{.Text}}</p>
 {{if .Back}}<a class="btn btn-primary" href="{{.Back}}">Try again</a>{{end}}{{template "foot"}}{{end}}
 `))
-
-type button struct{ Name, Title, URL string }
 
 func (s *Server) render(w http.ResponseWriter, status int, page string, data any) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -73,41 +68,18 @@ func sentence(s string) string {
 	return s
 }
 
-func (s *Server) provider(name string) *auth.Provider {
-	for _, p := range s.Providers {
-		if p.Name == name {
-			return p
-		}
-	}
-	return nil
-}
+func (s *Server) callbackURL() string { return s.PublicURL + "/auth/oidc/callback" }
 
-// knownProvider is the provider the path names, or nil after answering 404.
-func (s *Server) knownProvider(w http.ResponseWriter, r *http.Request) *auth.Provider {
-	p := s.provider(r.PathValue("provider"))
-	if p == nil {
-		s.message(w, http.StatusNotFound, "Unknown sign-in", "This server does not offer that sign-in.", "")
-	}
-	return p
-}
-
-func (s *Server) callbackURL(p *auth.Provider) string {
-	return s.PublicURL + "/auth/" + p.Name + "/callback"
-}
-
-// signInHandler serves /auth: the providers on offer, and each provider's
-// start and callback.
+// signInHandler serves /auth: the provider on offer, its start and callback,
+// and the answer to an approval.
 func (s *Server) signInHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /auth/providers", func(w http.ResponseWriter, r *http.Request) {
-		list := []map[string]string{}
-		for _, p := range s.Providers {
-			list = append(list, map[string]string{"name": p.Name, "title": p.Title})
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"providers": list})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"providers": []map[string]string{{"name": auth.OIDC, "title": s.Provider.Title}}})
 	})
-	mux.HandleFunc("GET /auth/{provider}/start", s.startSignIn)
-	mux.HandleFunc("GET /auth/{provider}/callback", s.finishSignIn)
+	mux.HandleFunc("GET /auth/oidc/start", s.startSignIn)
+	mux.HandleFunc("GET /auth/oidc/callback", s.finishSignIn)
 	mux.HandleFunc("POST /auth/consent", s.consent)
 	return hardened(mux)
 }
@@ -115,11 +87,7 @@ func (s *Server) signInHandler() http.Handler {
 // startSignIn sends the browser to the provider. "to" says where it goes
 // afterwards: app, admin, or (with an authorization request) an MCP client.
 func (s *Server) startSignIn(w http.ResponseWriter, r *http.Request) {
-	p := s.knownProvider(w, r)
-	if p == nil {
-		return
-	}
-	f := auth.Flow{Provider: p.Name, Verifier: auth.NewSecret(), Nonce: auth.NewSecret()}
+	f := auth.Flow{Provider: auth.OIDC, Verifier: auth.NewSecret(), Nonce: auth.NewSecret()}
 	q := r.URL.Query()
 	switch to := q.Get("to"); to {
 	case "app", "admin":
@@ -132,18 +100,18 @@ func (s *Server) startSignIn(w http.ResponseWriter, r *http.Request) {
 		f.Purpose = "oauth"
 		f.Request, _ = json.Marshal(req) // a struct of strings always encodes
 	}
-	ready, err := p.Ready(r.Context())
-	if err != nil {
-		s.notConfirmed(w, p, &f, err)
-		return
-	}
 	state, browser, err := s.Auth.StartFlow(r.Context(), f)
 	if err != nil {
 		s.failed(w, err)
 		return
 	}
+	to, err := s.Provider.AuthCodeURL(r.Context(), s.callbackURL(), state, f.Verifier, f.Nonce)
+	if err != nil {
+		s.notConfirmed(w, &f, err)
+		return
+	}
 	setFlowCookie(w, r, browser, 600)
-	http.Redirect(w, r, ready.AuthCodeURL(s.callbackURL(p), state, f.Verifier, f.Nonce), http.StatusFound)
+	http.Redirect(w, r, to, http.StatusFound)
 }
 
 // setFlowCookie binds a sign-in to this browser; maxAge -1 deletes it.
@@ -156,16 +124,12 @@ func setFlowCookie(w http.ResponseWriter, r *http.Request, browser string, maxAg
 
 // finishSignIn is where the provider sends the browser back.
 func (s *Server) finishSignIn(w http.ResponseWriter, r *http.Request) {
-	p := s.knownProvider(w, r)
-	if p == nil {
-		return
-	}
 	ctx := r.Context()
 	q := r.URL.Query()
 	setFlowCookie(w, r, "", -1)
 	f, err := s.Auth.FinishFlow(ctx, q.Get("state"), cookieValue(r, signInCookie))
-	if err == nil && (f.Provider != p.Name || f.Purpose == "consent") {
-		err = apperr.New(apperr.Unauthorized, "the sign-in came back from another provider", nil)
+	if err == nil && f.Purpose == "consent" {
+		err = apperr.New(apperr.Unauthorized, "that is not a sign-in", nil)
 	}
 	if err != nil {
 		s.failed(w, err)
@@ -175,15 +139,15 @@ func (s *Server) finishSignIn(w http.ResponseWriter, r *http.Request) {
 		s.message(w, http.StatusUnauthorized, "Sign-in cancelled", "The provider said: "+e+".", backFor(f))
 		return
 	}
-	id, err := p.Exchange(ctx, q.Get("code"), f.Verifier, s.callbackURL(p), f.Nonce)
+	id, err := s.Provider.Exchange(ctx, q.Get("code"), f.Verifier, s.callbackURL(), f.Nonce)
 	if err != nil {
-		s.notConfirmed(w, p, f, err)
+		s.notConfirmed(w, f, err)
 		return
 	}
-	u, err := s.Store.ResolveIdentity(ctx, id.Provider, id.Subject, id.Hint)
+	u, err := s.Store.ResolveIdentity(ctx, auth.OIDC, id.Subject, id.Email)
 	if err != nil {
-		if id.Hint == "" { // the answer is only "not linked"; the operator needs the reason
-			s.Log.Warn("sign-in without a verified email matched no link", "provider", p.Name)
+		if id.Email == "" { // the answer is only "not linked"; the operator needs the reason
+			s.Log.Warn("sign-in without a verified email matched no link")
 		}
 		s.failed(w, err)
 		return
@@ -227,10 +191,10 @@ func (s *Server) consent(w http.ResponseWriter, r *http.Request) {
 }
 
 // notConfirmed answers a sign-in the provider refused or couldn't be asked about.
-func (s *Server) notConfirmed(w http.ResponseWriter, p *auth.Provider, f *auth.Flow, err error) {
-	s.Log.Warn("sign-in refused", "provider", p.Name, "err", err)
-	s.message(w, http.StatusBadGateway, "Sign-in failed", p.Title+" did not confirm who you are. Try again.",
-		backFor(f))
+func (s *Server) notConfirmed(w http.ResponseWriter, f *auth.Flow, err error) {
+	s.Log.Warn("sign-in refused", "err", err)
+	s.message(w, http.StatusBadGateway, "Sign-in failed",
+		s.Provider.Title+" did not confirm who you are. Try again.", backFor(f))
 }
 
 func (s *Server) openSession(w http.ResponseWriter, r *http.Request, userID, cookie, path string) {
@@ -260,10 +224,4 @@ func backFor(f *auth.Flow) string {
 // through a proxy that says so.
 func secure(r *http.Request) bool {
 	return r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
-}
-
-// startURL is the sign-in link for one provider that resumes an
-// authorization request.
-func startURL(p *auth.Provider, q url.Values) string {
-	return "/auth/" + p.Name + "/start?" + q.Encode()
 }

@@ -1,7 +1,7 @@
 # Sign-in: one way to prove who you are
 
-Status: **approved 2026-12-15**; the OpenID Connect provider (`oidc`) was
-proposed on 2026-12-27. Extends `memory-model.md`; the principals,
+Status: **approved 2026-12-15**; one OpenID Connect provider instead of
+built-in Google and GitHub proposed 2026-12-27. Extends `memory-model.md`; the principals,
 layers and access rules there are unchanged.
 
 ## 1. The problem
@@ -36,17 +36,14 @@ sessions live in `oauth_tokens`, each tied to its credential, so:
 
 ## 3. Who may sign in: no self-registration
 
-A person signs in with **Google**, **GitHub** or one **OpenID Connect**
-provider the operator configures (`oidc`). Nobody becomes a user by signing in.
+A person signs in with the one **OpenID Connect** provider the operator
+configures. Nobody becomes a user by signing in.
 
 - The operator creates the user, then links a sign-in to it:
-  `ginkgod user link @ana google ana@acme.com`,
-  `ginkgod user link @ana github ana-gh` or
   `ginkgod user link @ana oidc ana@acme.com`.
-- The first sign-in that matches the link (a **verified** Google or `oidc`
-  email, a GitHub login) binds it to the provider's stable id (Google `sub`,
-  GitHub numeric id, `oidc` issuer and `sub`). From then on only that id matches, so a later change of email
-  or a recycled login can't take the account over.
+- The first sign-in whose **verified** email matches the link binds it to the
+  account's stable id, the issuer and `sub`. From then on only that id matches,
+  so a later change of email or a recycled address can't take the account over.
 - An account that matches no link is refused, and nothing is stored.
 - `ginkgod user operator @ana on` lets that user into `/admin` by signing in.
   `GINKGO_ADMIN_TOKEN` stays as the way in before any sign-in is configured.
@@ -65,7 +62,7 @@ ginkgo is its own authorization server, following the MCP authorization spec:
 3. The client registers at `/oauth/register` (RFC 7591): public clients only,
    redirect URIs `https://…` or loopback `http://localhost|127.0.0.1|[::1]`.
 4. `/oauth/authorize` (PKCE S256 required) shows which program is asking,
-   with a button per provider. Signing in only says who the user is: then the
+   with a button to sign in. Signing in only says who the user is: then the
    user is asked, by name, whether to allow that program and where it will
    return, and answers with a same-origin POST to `/auth/consent` bound to a
    new flow for that browser. Registration is open, so without this question
@@ -81,31 +78,26 @@ scheme, host and path, any port (RFC 8252).
 
 ## 5. Browser flow
 
-`/auth/{google|github|oidc}/start` records the sign-in in `sign_ins` (state, PKCE
+`/auth/oidc/start` records the sign-in in `sign_ins` (state, PKCE
 verifier, nonce, what to do afterwards, 10 min) and ties it to the browser with
 a `ginkgo_signin` cookie (`SameSite=Lax`, so it survives the provider's
-redirect back). `/auth/{provider}/callback` checks both, exchanges the code
+redirect back). `/auth/oidc/callback` checks both, exchanges the code
 with the provider over TLS, and then opens a session, enters `/admin`, or
 asks for the OAuth approval (a `consent` flow in `sign_ins`, answered within
 10 min), which issues the code.
 
-Google's ID token comes straight from its token endpoint over TLS, which OIDC
-allows in place of checking its signature (§3.1.3.7); ginkgo still checks
-`iss`, `aud`, `exp`, `nonce` and `email_verified`. GitHub's identity comes from
-its `/user` API.
-
-**`oidc`** takes the same path as Google, with three differences, because the
-operator picks the provider and ginkgo knows nothing about it beforehand:
+ginkgo knows nothing about the provider beforehand, so:
 
 - **Discovery.** The endpoints come from the issuer's discovery document
   (appended to the issuer's path), read when someone signs in and kept for an
   hour. Its `issuer` must equal the configured one, and every endpoint must be
-  https. A provider that is down fails its own sign-ins with a 502; the server
-  starts, and keys and the other providers work. Redirects aren't followed.
+  https. A provider that is down fails sign-ins with a 502; the server starts,
+  and keys, sessions and tokens work. Redirects aren't followed.
 - **Signature.** The ID token must be signed with RS256 by a key the provider
   publishes. The keys are read at each sign-in, so a rotated key needs no
-  cache rule. `none`, HMAC and unknown `crit` headers are refused. `aud` may be
-  a list if it holds ginkgo's client id and `azp` is ginkgo.
+  cache rule. `none`, HMAC and unknown `crit` headers are refused.
+- **Claims.** `iss`, `aud`, `exp` and `nonce` are checked. `aud` may be a list
+  if it holds ginkgo's client id and `azp` is ginkgo.
 - **Client secret.** Sent in the form if the document lists
   `client_secret_post`, otherwise with HTTP Basic, the standard's default.
 
@@ -129,17 +121,13 @@ before.
 
 ```text
 GINKGO_PUBLIC_URL=https://memory.example.com    # issuer and redirect base; required with a provider
-GINKGO_GOOGLE_CLIENT_ID=…   GINKGO_GOOGLE_CLIENT_SECRET=…
-GINKGO_GITHUB_CLIENT_ID=…   GINKGO_GITHUB_CLIENT_SECRET=…
 GINKGO_OIDC_ISSUER=https://id.example.com/realms/acme
 GINKGO_OIDC_CLIENT_ID=…     GINKGO_OIDC_CLIENT_SECRET=…
 GINKGO_OIDC_NAME=Acme SSO                       # the button's text; "single sign-on" if unset
 GINKGO_OIDC_TRUST_EMAIL=false                   # see §5
 ```
 
-The provider apps' callback URLs are `$GINKGO_PUBLIC_URL/auth/google/callback`,
-`$GINKGO_PUBLIC_URL/auth/github/callback` and
-`$GINKGO_PUBLIC_URL/auth/oidc/callback`.
+The callback URL to register is `$GINKGO_PUBLIC_URL/auth/oidc/callback`.
 
 ## 7. Housekeeping
 
@@ -151,7 +139,7 @@ open registration can't grow the database without bound.
 
 ```
 users           + operator boolean
-user_identities(user_id, provider, hint, subject NULL, bound_at)   -- unique (provider, hint), (provider, subject)
+user_identities(user_id, provider, hint, subject NULL, bound_at)   -- provider: oidc; unique (provider, hint), (provider, subject)
 oauth_clients  (id, name, redirect_uris)
 api_keys        + kind (key | oauth | web), client_id NULL; key_hash only for kind key
 oauth_tokens   (token_hash, key_id, kind access | refresh | session, expires_at, used_at)

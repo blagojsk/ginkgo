@@ -2,7 +2,6 @@ package cli_test
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"maps"
 	"net/http"
@@ -18,28 +17,23 @@ func TestSignInConfig(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	db := dbEnv(t)
-	google := map[string]string{"GINKGO_GOOGLE_CLIENT_ID": "id", "GINKGO_GOOGLE_CLIENT_SECRET": "secret"}
-	with := func(extra map[string]string) map[string]string {
-		env := maps.Clone(google)
-		maps.Copy(env, extra)
-		return env
+	const issuer = "https://id.example.com/realms/acme"
+	public := func(url string) map[string]string {
+		return oidcEnv(issuer, map[string]string{"GINKGO_PUBLIC_URL": url})
 	}
 	for name, c := range map[string]struct {
 		env  map[string]string
 		want string
 	}{
-		"id only":     {map[string]string{"GINKGO_GITHUB_CLIENT_ID": "id"}, "GINKGO_GITHUB_CLIENT_SECRET"},
-		"no url":      {google, "GINKGO_PUBLIC_URL"},
-		"plain http":  {with(map[string]string{"GINKGO_PUBLIC_URL": "http://memory.example.com"}), "GINKGO_PUBLIC_URL"},
-		"with a path": {with(map[string]string{"GINKGO_PUBLIC_URL": "https://example.com/ginkgo"}), "GINKGO_PUBLIC_URL"},
-		"oidc without a secret": {map[string]string{"GINKGO_OIDC_ISSUER": "https://id.example.com",
-			"GINKGO_OIDC_CLIENT_ID": "id"}, "GINKGO_OIDC_CLIENT_SECRET"},
-		"oidc secret only": {map[string]string{"GINKGO_OIDC_CLIENT_SECRET": "s"}, "GINKGO_OIDC_ISSUER"},
-		"oidc issuer":      {oidcEnv("http://id.example.com", nil), "GINKGO_OIDC_ISSUER: the issuer must be an https URL"},
-		"oidc trust": {oidcEnv("https://id.example.com", map[string]string{"GINKGO_OIDC_TRUST_EMAIL": "yes"}),
-			"GINKGO_OIDC_TRUST_EMAIL"},
-		"oidc, no url": {oidcEnv("https://id.example.com", nil), "GINKGO_PUBLIC_URL"},
-		"bad url":      {with(map[string]string{"GINKGO_PUBLIC_URL": "https://%zz"}), "GINKGO_PUBLIC_URL"},
+		"no secret": {map[string]string{"GINKGO_OIDC_ISSUER": issuer, "GINKGO_OIDC_CLIENT_ID": "id"},
+			"GINKGO_OIDC_CLIENT_SECRET"},
+		"secret only": {map[string]string{"GINKGO_OIDC_CLIENT_SECRET": "s"}, "GINKGO_OIDC_ISSUER"},
+		"http issuer": {oidcEnv("http://id.example.com", nil), "GINKGO_OIDC_ISSUER: the issuer must be an https URL"},
+		"trust":       {oidcEnv(issuer, map[string]string{"GINKGO_OIDC_TRUST_EMAIL": "yes"}), "GINKGO_OIDC_TRUST_EMAIL"},
+		"no url":      {oidcEnv(issuer, nil), "GINKGO_PUBLIC_URL"},
+		"plain http":  {public("http://memory.example.com"), "GINKGO_PUBLIC_URL"},
+		"with a path": {public("https://example.com/ginkgo"), "GINKGO_PUBLIC_URL"},
+		"bad url":     {public("https://%zz"), "GINKGO_PUBLIC_URL"},
 	} {
 		env := maps.Clone(db)
 		maps.Copy(env, c.env)
@@ -48,24 +42,26 @@ func TestSignInConfig(t *testing.T) {
 		}
 	}
 
-	// Configured, the server offers both providers at the public URL.
-	env := db
-	if r := run(context.Background(), env, "migrate"); r.code != 0 {
+	// Configured, the server speaks OAuth at the public URL and names the provider.
+	if r := run(context.Background(), db, "migrate"); r.code != 0 {
 		t.Fatalf("migrate: %+v", r)
 	}
-	maps.Copy(env, map[string]string{"GINKGO_GOOGLE_CLIENT_ID": "g", "GINKGO_GOOGLE_CLIENT_SECRET": "gs",
-		"GINKGO_GITHUB_CLIENT_ID": "h", "GINKGO_GITHUB_CLIENT_SECRET": "hs",
-		"GINKGO_PUBLIC_URL": "https://memory.example.com/"})
-	base, _ := serve(t, env)
-	res, err := http.Get(base + "/.well-known/oauth-authorization-server")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var meta map[string]any
-	json.NewDecoder(res.Body).Decode(&meta) //nolint:errcheck
-	res.Body.Close()
-	if meta["issuer"] != "https://memory.example.com" {
-		t.Errorf("issuer: %v", meta["issuer"])
+	maps.Copy(db, public("https://memory.example.com/"))
+	db["GINKGO_OIDC_NAME"] = "Acme SSO"
+	base, _ := serve(t, db)
+	for path, want := range map[string]string{
+		"/.well-known/oauth-authorization-server": `"issuer":"https://memory.example.com"`,
+		"/auth/providers":                         `"title":"Acme SSO"`,
+	} {
+		res, err := http.Get(base + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if !strings.Contains(string(body), want) {
+			t.Errorf("%s: %s", path, body)
+		}
 	}
 }
 
@@ -134,11 +130,9 @@ func TestUserSignInCommands(t *testing.T) {
 	for _, args := range [][]string{
 		{"migrate"},
 		{"user", "create", "ana"},
-		{"user", "link", "@ana", "google", "ana@acme.com"},
+		{"user", "link", "@ana", "oidc", "ana@acme.com"},
 		{"user", "operator", "ana", "on"},
 		{"user", "operator", "ana", "off"},
-		{"user", "unlink", "ana", "google"},
-		{"user", "link", "ana", "oidc", "ana@acme.com"},
 		{"user", "unlink", "ana", "oidc"},
 	} {
 		if r := run(ctx, env, args...); r.code != 0 {
@@ -146,8 +140,8 @@ func TestUserSignInCommands(t *testing.T) {
 		}
 	}
 	for _, args := range [][]string{
-		{"user", "link", "ana", "okta", "x"},
-		{"user", "unlink", "ana", "google"},
+		{"user", "link", "ana", "google", "ana@acme.com"},
+		{"user", "unlink", "ana", "oidc"},
 		{"user", "operator", "nobody", "on"},
 	} {
 		if r := run(ctx, env, args...); r.code != 1 || !strings.HasPrefix(r.stderr, "ginkgod: ") {

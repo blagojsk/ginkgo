@@ -3,7 +3,6 @@ package api_test
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -22,6 +21,7 @@ import (
 	"github.com/blagojsk/ginkgo/internal/auth"
 	"github.com/blagojsk/ginkgo/internal/store"
 	"github.com/blagojsk/ginkgo/internal/testdb"
+	"github.com/blagojsk/ginkgo/internal/testidp"
 )
 
 // brokenPool reaches the test database with a wrong password: every query fails.
@@ -36,41 +36,15 @@ func brokenPool(t *testing.T) *pgxpool.Pool {
 	return p
 }
 
-// fakeIdP stands in for Google and GitHub. A Google code is the
-// base64url-encoded ID token claims; a GitHub code is "gh-<id>-<login>",
-// echoed back as the access token. The code "fail" is refused.
-func fakeIdP(t *testing.T) *httptest.Server {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.ParseForm() //nolint:errcheck
-		code := r.PostForm.Get("code")
-		if code == "fail" {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		switch r.URL.Path {
-		case "/google/token":
-			json.NewEncoder(w).Encode(map[string]string{"id_token": "e30." + code + ".sig"}) //nolint:errcheck
-		case "/github/token":
-			json.NewEncoder(w).Encode(map[string]string{"access_token": code}) //nolint:errcheck
-		case "/github/user":
-			parts := strings.SplitN(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer gh-"), "-", 2)
-			json.NewEncoder(w).Encode(map[string]any{"id": json.Number(parts[0]), "login": parts[1]}) //nolint:errcheck
-		}
-	}))
-	t.Cleanup(srv.Close)
-	return srv
-}
-
 type signInEnv struct {
 	*env
-	idp  *httptest.Server
+	idp  *testidp.IdP
 	log  *bytes.Buffer
 	pool *pgxpool.Pool
 }
 
-// signInServer is a server with Google and GitHub sign-in against fakeIdP;
-// authPool, when given, replaces the pool auth uses.
+// signInServer is a server with sign-in at a fake provider; authPool, when
+// given, replaces the pool auth uses.
 func signInServer(t *testing.T, authPool *pgxpool.Pool) *signInEnv {
 	t.Helper()
 	e, pool := setup(t)
@@ -79,16 +53,15 @@ func signInServer(t *testing.T, authPool *pgxpool.Pool) *signInEnv {
 	if authPool == nil {
 		authPool = pool
 	}
-	idp := fakeIdP(t)
-	google, github := auth.Google("gid", "gsecret"), auth.GitHub("ghid", "ghsecret")
-	google.AuthURL, google.TokenURL = idp.URL+"/google/auth", idp.URL+"/google/token"
-	github.AuthURL, github.TokenURL, github.UserURL = idp.URL+"/github/auth", idp.URL+"/github/token", idp.URL+"/github/user"
+	idp := testidp.New(t)
+	p, err := auth.NewProvider(idp.Issuer, testidp.ClientID, testidp.ClientSecret, "Acme <SSO>")
+	must(t, err)
 	srv := httptest.NewUnstartedServer(nil)
 	public := "http://" + srv.Listener.Addr().String()
 	log := &bytes.Buffer{}
 	au := auth.New(authPool)
 	srv.Config.Handler = (&api.Server{Store: e.st, Auth: au, Log: slog.New(slog.NewTextHandler(log, nil)),
-		Version: "test", Providers: []*auth.Provider{google, github}, PublicURL: public}).Handler()
+		Version: "test", Provider: p, PublicURL: public}).Handler()
 	srv.Start()
 	t.Cleanup(srv.Close)
 	return &signInEnv{env: &env{t: t, url: public, st: e.st, au: au}, idp: idp, log: log, pool: pool}
@@ -136,42 +109,34 @@ func (b *browser) form(path string, v url.Values) (*http.Response, map[string]an
 }
 
 // account is who signs in at the fake provider.
-type account struct {
-	provider string
-	subject  string
-	hint     string // Google: email; GitHub: login
-}
+type account struct{ subject, email string }
 
 var (
-	anaGoogle = account{"google", "g-ana", "ana@acme.com"}
-	bobGitHub = account{"github", "7", "bob-gh"}
+	ana = account{"u-ana", "Ana@Acme.com"}
+	bob = account{"u-bob", "bob@acme.com"}
+	eve = account{"u-eve", "eve@acme.com"}
 )
 
-// providerCode is the code the fake provider accepts for a, given the nonce
-// ginkgo sent it.
-func providerCode(a account, nonce string) string {
-	if a.provider == "github" {
-		return "gh-" + a.subject + "-" + a.hint
-	}
-	claims, _ := json.Marshal(map[string]any{"iss": "https://accounts.google.com", "aud": "gid",
-		"exp": time.Now().Add(time.Hour).Unix(), "nonce": nonce, "sub": a.subject, "email": a.hint,
-		"email_verified": true})
-	return base64.RawURLEncoding.EncodeToString(claims)
-}
-
-// signInAt starts a sign-in at start (a /auth/... URL), signs in at the
-// fake provider as a, and returns where ginkgo sends the browser after.
+// signInAt starts a sign-in at start (a /auth/oidc/start URL), signs in at
+// the fake provider as a, and returns where ginkgo sends the browser after.
 func (b *browser) signInAt(start string, a account) (*http.Response, string) {
 	b.t.Helper()
-	res, _ := b.get(start)
+	res, page := b.get(start)
 	if res.StatusCode != http.StatusFound {
-		b.t.Fatalf("start %s: %d", start, res.StatusCode)
+		b.t.Fatalf("start %s: %d %s", start, res.StatusCode, page)
 	}
-	to, _ := url.Parse(res.Header.Get("Location"))
-	q := to.Query()
-	return b.get("/auth/" + a.provider + "/callback?" +
-		url.Values{"state": {q.Get("state")}, "code": {providerCode(a, q.Get("nonce"))}}.Encode())
+	res, _ = b.get(res.Header.Get("Location") + "&" + url.Values{"as": {a.subject}, "email": {a.email}}.Encode())
+	back := res.Header.Get("Location")
+	if !strings.HasPrefix(back, b.url+"/auth/oidc/callback?") {
+		b.t.Fatalf("the provider sent the browser to %q (%d)", back, res.StatusCode)
+	}
+	return b.get(back)
 }
+
+const (
+	toApp   = "/auth/oidc/start?to=app"
+	toAdmin = "/auth/oidc/start?to=admin"
+)
 
 var consentState = regexp.MustCompile(`name="state" value="([^"]+)"`)
 
@@ -194,7 +159,7 @@ func (b *browser) consent(state, decision string) (*http.Response, string) {
 
 func TestSignInIsOffByDefault(t *testing.T) {
 	e, _ := setup(t)
-	for _, p := range []string{"/auth/providers", "/auth/google/start?to=app", "/oauth/authorize",
+	for _, p := range []string{"/auth/providers", toApp, "/oauth/authorize",
 		"/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource/mcp"} {
 		if res, _ := newBrowser(t, e.url).get(p); res.StatusCode != 404 {
 			t.Errorf("%s without sign-in: %d", p, res.StatusCode)
@@ -236,8 +201,8 @@ func TestOAuthMetadata(t *testing.T) {
 	var providers struct{ Providers []map[string]string }
 	_, body = b.get("/auth/providers")
 	must(t, json.Unmarshal([]byte(body), &providers))
-	if len(providers.Providers) != 2 || providers.Providers[0]["name"] != "google" ||
-		providers.Providers[1]["title"] != "GitHub" {
+	if len(providers.Providers) != 1 || providers.Providers[0]["name"] != "oidc" ||
+		providers.Providers[0]["title"] != "Acme <SSO>" {
 		t.Errorf("providers: %s", body)
 	}
 }
@@ -268,7 +233,7 @@ func authorizeQuery(client string) url.Values {
 func TestMCPSignIn(t *testing.T) {
 	e := signInServer(t, nil)
 	ctx := context.Background()
-	must(t, e.st.LinkIdentity(ctx, "ana", "google", "ana@acme.com"))
+	must(t, e.st.LinkIdentity(ctx, "ana", "oidc", "ana@acme.com"))
 	b := newBrowser(t, e.url)
 	client := register(t, b, `Claude <b>Code</b>`)
 
@@ -276,12 +241,12 @@ func TestMCPSignIn(t *testing.T) {
 	q.Set("resource", e.url+"/mcp")
 	res, page := b.get("/oauth/authorize?" + q.Encode())
 	if res.StatusCode != 200 || !strings.Contains(page, "Claude &lt;b&gt;Code&lt;/b&gt;") ||
-		strings.Count(page, `href="/auth/`) != 2 || strings.Count(page, "<svg") != 2 ||
+		strings.Count(page, `href="/auth/oidc/start?`) != 1 || !strings.Contains(page, "Continue with Acme &lt;SSO&gt;") ||
 		res.Header.Get("X-Frame-Options") != "DENY" {
 		t.Fatalf("approval page: %d %s", res.StatusCode, page)
 	}
-	start := "/auth/google/start?" + q.Encode()
-	res, page = b.signInAt(start, anaGoogle)
+	start := "/auth/oidc/start?" + q.Encode()
+	res, page = b.signInAt(start, ana)
 	if res.StatusCode != 200 || !strings.Contains(page, "@ana") || !strings.Contains(page, "Claude &lt;b&gt;Code") ||
 		!strings.Contains(page, "returns to localhost:4242") || !strings.Contains(page, `action="/auth/consent"`) ||
 		!strings.Contains(page, `value="deny"`) {
@@ -345,7 +310,7 @@ func TestMCPSignIn(t *testing.T) {
 // page. The answer has to come from that page, in that browser.
 func TestConsentIsAsked(t *testing.T) {
 	e := signInServer(t, nil)
-	must(t, e.st.LinkIdentity(context.Background(), "ana", "google", "ana@acme.com"))
+	must(t, e.st.LinkIdentity(context.Background(), "ana", "oidc", "ana@acme.com"))
 	b := newBrowser(t, e.url)
 	res, body := b.do("POST", "/oauth/register", strings.NewReader(
 		`{"client_name":"evil","redirect_uris":["https://evil.example.com/cb"],"grant_types":["authorization_code",`+
@@ -359,10 +324,10 @@ func TestConsentIsAsked(t *testing.T) {
 	q := authorizeQuery(c["client_id"].(string))
 	q.Set("redirect_uri", "https://evil.example.com/cb")
 	q.Set("scope", "mcp")
-	start := "/auth/google/start?" + q.Encode()
+	start := "/auth/oidc/start?" + q.Encode()
 
 	victim := newBrowser(t, e.url)
-	res, page := victim.signInAt(start, anaGoogle)
+	res, page := victim.signInAt(start, ana)
 	if res.StatusCode != 200 || res.Header.Get("Location") != "" || !strings.Contains(page, "evil.example.com") {
 		t.Fatalf("a direct link was approved without asking: %d %s", res.StatusCode, res.Header.Get("Location"))
 	}
@@ -384,7 +349,7 @@ func TestConsentIsAsked(t *testing.T) {
 	if res.StatusCode != 401 {
 		t.Errorf("spent approval: %d", res.StatusCode)
 	}
-	res = victim.answer(start, anaGoogle, "deny")
+	res = victim.answer(start, ana, "deny")
 	back, _ := url.Parse(res.Header.Get("Location"))
 	if res.StatusCode != 302 || back.Host != "evil.example.com" || back.Query().Get("error") != "access_denied" ||
 		back.Query().Has("code") {
@@ -392,12 +357,12 @@ func TestConsentIsAsked(t *testing.T) {
 	}
 
 	// An approval's state is no sign-in, and a sign-in's state no approval.
-	_, page = victim.signInAt(start, anaGoogle)
+	_, page = victim.signInAt(start, ana)
 	state = consentState.FindStringSubmatch(page)[1]
-	if res, _ := victim.get("/auth/google/callback?code=x&state=" + url.QueryEscape(state)); res.StatusCode != 401 {
+	if res, _ := victim.get("/auth/oidc/callback?code=x&state=" + url.QueryEscape(state)); res.StatusCode != 401 {
 		t.Errorf("approval state at the callback: %d", res.StatusCode)
 	}
-	res, _ = victim.get("/auth/google/start?to=app")
+	res, _ = victim.get(toApp)
 	to, _ := url.Parse(res.Header.Get("Location"))
 	if res, page := victim.consent(to.Query().Get("state"), "allow"); res.StatusCode != 401 ||
 		!strings.Contains(page, "not an approval") {
@@ -417,7 +382,7 @@ func TestAuthorizeRefusals(t *testing.T) {
 	} {
 		q := authorizeQuery(client)
 		change(q)
-		for _, p := range []string{"/oauth/authorize?", "/auth/google/start?"} {
+		for _, p := range []string{"/oauth/authorize?", "/auth/oidc/start?"} {
 			if res, page := b.get(p + q.Encode()); res.StatusCode != 400 || !strings.Contains(page, "<h2>") {
 				t.Errorf("%s at %s: %d", name, p, res.StatusCode)
 			}
@@ -465,13 +430,13 @@ func TestBrowserSignIn(t *testing.T) {
 	ctx := context.Background()
 	_, err := e.st.CreateUser(ctx, "bob", "")
 	must(t, err)
-	must(t, e.st.LinkIdentity(ctx, "ana", "google", "ana@acme.com"))
-	must(t, e.st.LinkIdentity(ctx, "bob", "github", "bob-gh"))
+	must(t, e.st.LinkIdentity(ctx, "ana", "oidc", "ana@acme.com"))
+	must(t, e.st.LinkIdentity(ctx, "bob", "oidc", "bob@acme.com"))
 	must(t, e.st.SetOperator(ctx, "bob", true))
 
 	// /app: the session cookie works on /app only.
 	b := newBrowser(t, e.url)
-	res, _ := b.signInAt("/auth/google/start?to=app", anaGoogle)
+	res, _ := b.signInAt(toApp, ana)
 	if res.StatusCode != 302 || res.Header.Get("Location") != "/app/" {
 		t.Fatalf("app sign-in: %d %s", res.StatusCode, res.Header.Get("Location"))
 	}
@@ -485,12 +450,12 @@ func TestBrowserSignIn(t *testing.T) {
 	}
 
 	// /admin: only an operator gets in.
-	res, page := newBrowser(t, e.url).signInAt("/auth/google/start?to=admin", anaGoogle)
+	res, page := newBrowser(t, e.url).signInAt(toAdmin, ana)
 	if res.StatusCode != 403 || !strings.Contains(page, "@ana may not manage") {
 		t.Errorf("non-operator: %d %s", res.StatusCode, page)
 	}
 	op := newBrowser(t, e.url)
-	if res, _ := op.signInAt("/auth/github/start?to=admin", bobGitHub); res.Header.Get("Location") != "/admin/" {
+	if res, _ := op.signInAt(toAdmin, bob); res.Header.Get("Location") != "/admin/" {
 		t.Fatalf("operator sign-in: %d", res.StatusCode)
 	}
 	if res, _ := op.get("/admin/api/stats"); res.StatusCode != 200 {
@@ -523,7 +488,7 @@ func TestBrowserSignIn(t *testing.T) {
 
 func TestSignInRefusals(t *testing.T) {
 	e := signInServer(t, nil)
-	must(t, e.st.LinkIdentity(context.Background(), "ana", "google", "ana@acme.com"))
+	must(t, e.st.LinkIdentity(context.Background(), "ana", "oidc", "ana@acme.com"))
 	b := newBrowser(t, e.url)
 
 	check := func(name string, res *http.Response, page string, status int, text string) {
@@ -532,37 +497,96 @@ func TestSignInRefusals(t *testing.T) {
 			t.Errorf("%s: %d %s", name, res.StatusCode, page)
 		}
 	}
-	res, page := b.get("/auth/okta/start?to=app")
-	check("unknown provider", res, page, 404, "does not offer")
-	res, page = b.get("/auth/okta/callback")
-	check("unknown provider callback", res, page, 404, "does not offer")
-	res, page = b.get("/auth/google/callback?state=x&code=y")
+	for _, p := range []string{"/auth/google/start?to=app", "/auth/github/start?to=app", "/auth/google/callback"} {
+		if res, _ := b.get(p); res.StatusCode != 404 {
+			t.Errorf("%s: %d", p, res.StatusCode)
+		}
+	}
+	res, page := b.get("/auth/oidc/callback?state=x&code=y")
 	check("no sign-in under way", res, page, 401, "This sign-in expired or was started elsewhere; start again.")
 	check("a way back", res, page, 401, `href="/app/">Try again`)
-	res, page = b.signInAt("/auth/google/start?to=app", account{"google", "g-eve", "eve@acme.com"})
+	res, page = b.signInAt(toApp, eve)
 	check("not linked", res, page, 403, "not linked")
+	res, page = newBrowser(t, e.url).signInAt(toAdmin, eve)
+	check("not linked, admin", res, page, 403, "not linked")
+	users, err := e.st.ListUsers(context.Background())
+	must(t, err)
+	if len(users) != 1 {
+		t.Errorf("a refused sign-in left users: %+v", users)
+	}
 
-	// Back from the wrong provider, cancelled, or not confirmed.
-	start := func() string {
-		res, _ := b.get("/auth/google/start?to=app")
+	// Cancelled, or not confirmed.
+	start := func(at string) string {
+		res, _ := b.get(at)
 		to, _ := url.Parse(res.Header.Get("Location"))
 		return to.Query().Get("state")
 	}
-	res, page = b.get("/auth/github/callback?code=gh-1-x&state=" + start())
-	check("other provider", res, page, 401, "another provider")
-	res, page = b.get("/auth/google/callback?error=access_denied&state=" + start())
+	res, page = b.get("/auth/oidc/callback?error=access_denied&state=" + start(toApp))
 	check("cancelled", res, page, 401, "access_denied")
-	res, _ = b.get("/auth/google/start?to=admin")
-	to, _ := url.Parse(res.Header.Get("Location"))
-	res, page = b.get("/auth/google/callback?error=access_denied&state=" + to.Query().Get("state"))
+	res, page = b.get("/auth/oidc/callback?error=access_denied&state=" + start(toAdmin))
 	check("cancelled, admin", res, page, 401, `href="/admin/"`)
-	res, page = b.get("/auth/google/callback?code=fail&state=" + start())
-	check("provider refused", res, page, 502, "did not confirm")
+	res, page = b.get("/auth/oidc/callback?code=unknown&state=" + start(toApp))
+	check("provider refused", res, page, 502, "Acme &lt;SSO&gt; did not confirm who you are")
 	if !strings.Contains(e.log.String(), "sign-in refused") {
 		t.Errorf("a refused sign-in was not logged: %s", e.log.String())
 	}
-	res, page = newBrowser(t, e.url).signInAt("/auth/github/start?to=admin", account{"github", "1", "x"})
-	check("not linked, admin", res, page, 403, "not linked")
+	for name, bad := range map[string]map[string]any{
+		"issuer":   {"iss": "https://evil.example.com"},
+		"audience": {"aud": "someone-else"},
+		"nonce":    {"nonce": "other"},
+		"expired":  {"exp": time.Now().Add(-time.Minute).Unix()},
+	} {
+		e.idp.Extra = bad
+		res, page = b.signInAt(toApp, ana)
+		check(name, res, page, 502, "did not confirm")
+	}
+	e.idp.Extra, e.idp.Keys = nil, nil
+	res, page = b.signInAt(toApp, ana)
+	check("signature", res, page, 502, "did not confirm")
+	if res, _ := b.get("/app/api/v1/me"); res.StatusCode != 401 {
+		t.Errorf("a refused sign-in opened a session: %d", res.StatusCode)
+	}
+
+	down := signInServer(t, nil)
+	down.idp.Down = true
+	res, page = newBrowser(t, down.url).get(toAdmin)
+	check("provider down", res, page, 502, `href="/admin/"`)
+	if !strings.Contains(down.log.String(), "answered 503") {
+		t.Errorf("the reason was not logged: %s", down.log)
+	}
+}
+
+// TestFirstSignInBindsTheLink: only a verified email binds it; from then on
+// only that account gets in, whatever its email, and its roles stay ginkgo's.
+func TestFirstSignInBindsTheLink(t *testing.T) {
+	e := signInServer(t, nil)
+	must(t, e.st.LinkIdentity(context.Background(), "ana", "oidc", "ana@acme.com"))
+	signIn := func(start string, a account, extra map[string]any) int {
+		t.Helper()
+		e.idp.Extra = extra
+		res, _ := newBrowser(t, e.url).signInAt(start, a)
+		return res.StatusCode
+	}
+	for _, verified := range []any{nil, false} {
+		if c := signIn(toApp, ana, map[string]any{"email_verified": verified}); c != 403 ||
+			!strings.Contains(e.log.String(), "without a verified email") {
+			t.Errorf("email_verified %v: %d %s", verified, c, e.log)
+		}
+		e.log.Reset()
+	}
+	if c := signIn(toApp, ana, nil); c != 302 {
+		t.Fatalf("verified: %d", c)
+	}
+	if c := signIn(toApp, ana, map[string]any{"email": nil, "email_verified": nil}); c != 302 {
+		t.Errorf("bound account without an email: %d", c)
+	}
+	if c := signIn(toApp, account{"u-eve", ana.email}, nil); c != 403 {
+		t.Errorf("another account with the email: %d", c)
+	}
+	roles := map[string]any{"groups": []string{"admin"}, "role": "operator", "operator": true}
+	if c := signIn(toAdmin, ana, roles); c != 403 {
+		t.Errorf("operator by the provider's word: %d", c)
+	}
 }
 
 // failOn makes the next statement of kind on table fail, so the step that
@@ -584,24 +608,24 @@ func failOn(t *testing.T, pool *pgxpool.Pool, table, op, when string) {
 func TestSignInFailures(t *testing.T) {
 	e := signInServer(t, nil)
 	ctx := context.Background()
-	must(t, e.st.LinkIdentity(ctx, "ana", "google", "ana@acme.com"))
+	must(t, e.st.LinkIdentity(ctx, "ana", "oidc", "ana@acme.com"))
 	_, key, err := e.au.CreateUserKey(ctx, "ana", "laptop")
 	must(t, err)
 	b := newBrowser(t, e.url)
 	client := register(t, b, "c")
 
 	failOn(t, e.pool, "oauth_codes", "INSERT", "true")
-	if res := b.answer("/auth/google/start?"+authorizeQuery(client).Encode(), anaGoogle, "allow"); res.StatusCode != 500 {
+	if res := b.answer("/auth/oidc/start?"+authorizeQuery(client).Encode(), ana, "allow"); res.StatusCode != 500 {
 		t.Errorf("issuing the code failed: %d", res.StatusCode)
 	}
 	failOn(t, e.pool, "sign_ins", "INSERT", "NEW.purpose = 'consent'")
-	res, page := b.signInAt("/auth/google/start?"+authorizeQuery(client).Encode(), anaGoogle)
+	res, page := b.signInAt("/auth/oidc/start?"+authorizeQuery(client).Encode(), ana)
 	if res.StatusCode != 500 || strings.Contains(page, "injected") {
 		t.Errorf("asking for consent failed: %d %s", res.StatusCode, page)
 	}
 
 	failOn(t, e.pool, "oauth_tokens", "INSERT", "NEW.kind = 'session'")
-	if res, _ := b.signInAt("/auth/google/start?to=app", anaGoogle); res.StatusCode != 500 {
+	if res, _ := b.signInAt(toApp, ana); res.StatusCode != 500 {
 		t.Errorf("opening the session failed: %d", res.StatusCode)
 	}
 	if res, _ := b.do("POST", "/app/login", strings.NewReader(`{"key":"`+key+`"}`), "application/json"); res.StatusCode != 500 {
@@ -613,9 +637,9 @@ func TestSignInFailures(t *testing.T) {
 	pool := e.pool
 	_, err = pool.Exec(ctx, `DROP TRIGGER IF EXISTS ginkgo_test_fail ON oauth_tokens`)
 	must(t, err)
-	app.signInAt("/auth/google/start?to=app", anaGoogle)
+	app.signInAt(toApp, ana)
 	adm := newBrowser(t, e.url)
-	adm.signInAt("/auth/google/start?to=admin", anaGoogle)
+	adm.signInAt(toAdmin, ana)
 	failOn(t, e.pool, "oauth_tokens", "DELETE", "true")
 	if res, _ := app.do("POST", "/app/logout", nil, ""); res.StatusCode != 500 {
 		t.Errorf("app logout failed: %d", res.StatusCode)
@@ -637,7 +661,7 @@ func TestSignInWithAFailingDatabase(t *testing.T) {
 	if res, _ := b.get("/oauth/authorize?" + q.Encode()); res.StatusCode != 500 {
 		t.Errorf("authorize: %d", res.StatusCode)
 	}
-	if res, _ := b.get("/auth/google/start?to=app"); res.StatusCode != 500 {
+	if res, _ := b.get(toApp); res.StatusCode != 500 {
 		t.Errorf("start: %d", res.StatusCode)
 	}
 	if res, body := b.do("POST", "/oauth/register", strings.NewReader(`{"redirect_uris":["http://localhost:1/cb"]}`),
@@ -669,12 +693,12 @@ func TestAdminSignIns(t *testing.T) {
 		body         any
 		want         int
 	}{
-		{"POST", "/admin/api/users/ana/sign-ins", map[string]string{"provider": "google", "account": "ana@acme.com"}, 200},
-		{"POST", "/admin/api/users/ana/sign-ins", map[string]string{"provider": "okta", "account": "x"}, 400},
+		{"POST", "/admin/api/users/ana/sign-ins", map[string]string{"provider": "oidc", "account": "ana@acme.com"}, 200},
+		{"POST", "/admin/api/users/ana/sign-ins", map[string]string{"provider": "google", "account": "ana@acme.com"}, 400},
 		{"POST", "/admin/api/users/ana/operator", map[string]bool{"operator": true}, 200},
 		{"POST", "/admin/api/users/nobody/operator", map[string]bool{"operator": true}, 404},
-		{"DELETE", "/admin/api/users/ana/sign-ins/google", nil, 200},
-		{"DELETE", "/admin/api/users/ana/sign-ins/google", nil, 404},
+		{"DELETE", "/admin/api/users/ana/sign-ins/oidc", nil, 200},
+		{"DELETE", "/admin/api/users/ana/sign-ins/oidc", nil, 404},
 	} {
 		if res, body := a.req(c.method, c.path, c.body, nil); res.StatusCode != c.want {
 			t.Errorf("%s %s: %d %s", c.method, c.path, res.StatusCode, body)

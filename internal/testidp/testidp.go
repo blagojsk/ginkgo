@@ -1,5 +1,5 @@
-// Package testidp is a fake OpenID Connect provider for tests: discovery,
-// keys and a token endpoint that answers with really signed ID tokens. Its
+// Package testidp is a fake OpenID Connect provider for tests: discovery, a
+// login page that lets anyone be anyone, and really signed ID tokens. Its
 // issuer has a path, as many real ones do.
 package testidp
 
@@ -32,6 +32,8 @@ type IdP struct {
 	Keys      []map[string]any
 	Key       *rsa.PrivateKey
 	Down      bool // every endpoint answers 503
+	// Extra changes the claims of whoever signs in at the login page; nil removes one.
+	Extra map[string]any
 
 	Form       url.Values // the last token request
 	User, Pass string     // its Basic credentials
@@ -61,16 +63,26 @@ func (p *IdP) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var answer any
+	q := r.URL.Query()
 	switch r.URL.Path {
 	case "/.well-known/openid-configuration":
 		answer = p.Discovery
 	case "/keys":
 		answer = map[string]any{"keys": p.Keys}
+	case "/authorize": // as and email, added by the test, say who signs in
+		code := p.Code(p.Token(p.Claims(q.Get("nonce"), q.Get("as"), q.Get("email"), p.Extra)))
+		http.Redirect(w, r, q.Get("redirect_uri")+"?"+url.Values{"code": {code}, "state": {q.Get("state")}}.Encode(),
+			http.StatusFound)
+		return
 	case "/token":
 		r.ParseForm() //nolint:errcheck
 		p.Form = r.PostForm
 		p.User, p.Pass, _ = r.BasicAuth()
-		answer = map[string]string{"access_token": "x", "id_token": p.tokens[r.PostForm.Get("code")]}
+		token, ok := p.tokens[r.PostForm.Get("code")]
+		if !ok {
+			w.WriteHeader(http.StatusBadRequest)
+		}
+		answer = map[string]string{"access_token": "x", "id_token": token}
 	}
 	json.NewEncoder(w).Encode(answer) //nolint:errcheck
 }

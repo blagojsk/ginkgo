@@ -410,23 +410,20 @@ async function users(view) {
       h("td", { class: "muted", text: dateFmt.format(new Date(u.created_at)) })))))
     : h("div", { class: "empty", text: "No users yet." });
   const who = userSel(state.users);
-  const provider = h("select", { "aria-label": "Provider" },
-    [["google", "Google"], ["github", "GitHub"], ["oidc", "OpenID Connect"]].map(([value, text]) =>
-      h("option", { value, text })));
   const account = h("input", {
-    type: "text", placeholder: "email or GitHub login", required: true, "aria-label": "Account", size: 22,
+    type: "email", placeholder: "email", required: true, "aria-label": "Account", size: 22,
   });
-  const link = h("form", { class: "inline-form" }, who, provider, account,
+  const link = h("form", { class: "inline-form" }, who, account,
     h("button", { class: "btn", type: "submit", text: "Link" }));
   link.addEventListener("submit", act(() => api("POST", path({ handle: who.value }) + "/sign-ins",
-    { provider: provider.value, account: account.value }), "Sign-in linked"));
+    { provider: "oidc", account: account.value }), "Sign-in linked"));
   const head = (title, text) => h("div", { class: "card-head" },
     h("div", {}, h("h2", { text: title }), h("p", { class: "muted small", text })));
   view.replaceChildren(
     h("div", { class: "card" }, head("New user",
       "Then add them to organizations, and link the account they sign in with."), form),
     h("div", { class: "card" }, head("Link a sign-in", "Only linked accounts can sign in; nobody becomes a user by " +
-      "signing in. For GitHub give the login, otherwise the verified email."), link),
+      "signing in. Give the email address the sign-in provider has verified for them."), link),
     h("div", { class: "note", text: "Personal memory counts only: their content is private to each user." }),
     h("div", { class: "card" }, table));
 }

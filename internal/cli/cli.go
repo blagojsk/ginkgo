@@ -24,8 +24,8 @@ const usage = `usage:
   ginkgod org add-member <org> <user> [owner|admin|member]
   ginkgod org remove-member <org> <user>
   ginkgod user create <handle> [name]
-  ginkgod user link <user> google|github|oidc <email|login>  let that account sign in as the user
-  ginkgod user unlink <user> google|github|oidc
+  ginkgod user link <user> oidc <email>             let that account sign in as the user
+  ginkgod user unlink <user> oidc
   ginkgod user operator <user> on|off                 let the user sign in to /admin
   ginkgod workspace create <org>/<slug> [name]
   ginkgod workspace add-member <org>/<slug> <user> [writer|reader]

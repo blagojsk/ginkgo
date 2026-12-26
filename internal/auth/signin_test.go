@@ -336,7 +336,7 @@ func TestRefresh(t *testing.T) {
 func TestFlows(t *testing.T) {
 	e, ctx := signInSetup(t), context.Background()
 	req := json.RawMessage(`{"client_id":"c"}`)
-	state, browser, err := e.a.StartFlow(ctx, auth.Flow{Provider: "google", Verifier: "v", Nonce: "n",
+	state, browser, err := e.a.StartFlow(ctx, auth.Flow{Provider: "oidc", Verifier: "v", Nonce: "n",
 		Purpose: "oauth", Request: req})
 	testdb.Must(t, err)
 	_, err = e.a.FinishFlow(ctx, state, "gk_another-browser")
@@ -344,16 +344,16 @@ func TestFlows(t *testing.T) {
 	_, err = e.a.FinishFlow(ctx, state, browser)
 	unauthorized(t, "a finished flow", err) // the failed attempt spent it
 
-	state, browser, err = e.a.StartFlow(ctx, auth.Flow{Provider: "github", Verifier: "v", Nonce: "n",
+	state, browser, err = e.a.StartFlow(ctx, auth.Flow{Provider: "other", Verifier: "v", Nonce: "n",
 		Purpose: "app"})
 	testdb.Must(t, err)
 	f, err := e.a.FinishFlow(ctx, state, browser)
 	testdb.Must(t, err)
-	if f.Provider != "github" || f.Purpose != "app" || f.Verifier != "v" || f.Nonce != "n" || f.Request != nil {
+	if f.Provider != "other" || f.Purpose != "app" || f.Verifier != "v" || f.Nonce != "n" || f.Request != nil {
 		t.Errorf("flow: %+v", f)
 	}
 
-	state, browser, err = e.a.StartFlow(ctx, auth.Flow{Provider: "google", Verifier: "v", Nonce: "n",
+	state, browser, err = e.a.StartFlow(ctx, auth.Flow{Provider: "oidc", Verifier: "v", Nonce: "n",
 		Purpose: "oauth", Request: req})
 	testdb.Must(t, err)
 	e.exec(t, `UPDATE sign_ins SET expires_at = now() - interval '1 second'`)
@@ -426,11 +426,11 @@ func TestSignInDatabaseFailures(t *testing.T) {
 		},
 		"revoke token": func(ctx context.Context) error { return e.a.RevokeToken(ctx, approve().Access) },
 		"start flow": func(ctx context.Context) error {
-			_, _, err := e.a.StartFlow(ctx, auth.Flow{Provider: "google", Purpose: "app"})
+			_, _, err := e.a.StartFlow(ctx, auth.Flow{Provider: "oidc", Purpose: "app"})
 			return err
 		},
 		"finish flow": func(ctx context.Context) error {
-			s, b, err := e.a.StartFlow(bg, auth.Flow{Provider: "google", Purpose: "app"})
+			s, b, err := e.a.StartFlow(bg, auth.Flow{Provider: "oidc", Purpose: "app"})
 			testdb.Must(t, err)
 			_, err = e.a.FinishFlow(ctx, s, b)
 			return err

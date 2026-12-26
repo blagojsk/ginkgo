@@ -21,10 +21,11 @@ import (
 
 func oidc(t *testing.T, idp *testidp.IdP, trustEmail bool) *auth.Provider {
 	t.Helper()
-	p, err := auth.OIDC(idp.Issuer, testidp.ClientID, testidp.ClientSecret, "Acme SSO", trustEmail)
+	p, err := auth.NewProvider(idp.Issuer, testidp.ClientID, testidp.ClientSecret, "Acme SSO")
 	if err != nil {
 		t.Fatal(err)
 	}
+	p.TrustEmail = trustEmail
 	return p
 }
 
@@ -37,7 +38,7 @@ func TestOIDC(t *testing.T) {
 	p := oidc(t, idp, false)
 	good := idp.Token(idp.Claims("n0nce", "u-1", "Ana@Acme.com", nil))
 	id, err := exchange(p, idp, good)
-	if err != nil || *id != (auth.Identity{Provider: "oidc", Subject: idp.Issuer + " u-1", Hint: "ana@acme.com"}) {
+	if err != nil || *id != (auth.Identity{Subject: idp.Issuer + " u-1", Email: "ana@acme.com"}) {
 		t.Fatalf("identity %+v, %v", id, err)
 	}
 	// The document names no method, so the secret goes in the header, encoded, and only there.
@@ -46,15 +47,20 @@ func TestOIDC(t *testing.T) {
 		t.Errorf("token request: %q %q %v", idp.User, idp.Pass, idp.Form)
 	}
 
-	ready, err := p.Ready(context.Background())
-	if err != nil {
-		t.Fatal(err)
+	authURL := func() *url.URL {
+		t.Helper()
+		raw, err := p.AuthCodeURL(context.Background(), "https://memory.example.com/cb", "st", "v", "n0nce")
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, _ := url.Parse(raw)
+		return u
 	}
-	u, _ := url.Parse(ready.AuthCodeURL("https://memory.example.com/cb", "st", "v", "n0nce"))
+	u := authURL()
 	q := u.Query()
 	if !strings.HasPrefix(u.String(), idp.Issuer+"/authorize?") || q.Get("scope") != "openid email" ||
 		q.Get("nonce") != "n0nce" || q.Get("code_challenge") != auth.Challenge("v") ||
-		q.Get("client_id") != testidp.ClientID {
+		q.Get("code_challenge_method") != "S256" || q.Get("client_id") != testidp.ClientID {
 		t.Errorf("auth URL: %s", u)
 	}
 	if n := idp.Hits["/.well-known/openid-configuration"]; n != 1 {
@@ -65,16 +71,11 @@ func TestOIDC(t *testing.T) {
 	p.Now = func() time.Time { return time.Now().Add(61 * time.Minute) }
 	idp.Discovery["authorization_endpoint"] = idp.Issuer + "/authorize?tenant=acme"
 	idp.Discovery["token_endpoint_auth_methods_supported"] = []string{"client_secret_basic", "client_secret_post"}
-	ready, err = p.Ready(context.Background())
-	if err != nil {
-		t.Fatal(err)
+	if q := authURL().Query(); q.Get("tenant") != "acme" || q.Get("state") != "st" {
+		t.Errorf("an endpoint with a query: %v", q)
 	}
-	u, _ = url.Parse(ready.AuthCodeURL("https://memory.example.com/cb", "st", "v", "n"))
-	if u.Query().Get("tenant") != "acme" || u.Query().Get("state") != "st" {
-		t.Errorf("an endpoint with a query: %s", u)
-	}
-	later := idp.Token(idp.Claims("n0nce", "u-1", "", map[string]any{"exp": time.Now().Add(2 * time.Hour).Unix()}))
-	if _, err := exchange(p, idp, later); err != nil || idp.User != "" ||
+	p.Now = time.Now
+	if _, err := exchange(p, idp, good); err != nil || idp.User != "" ||
 		idp.Form.Get("client_secret") != testidp.ClientSecret || idp.Form.Get("client_id") != testidp.ClientID {
 		t.Errorf("secret in the form: %v %q %v", err, idp.User, idp.Form)
 	}
@@ -94,7 +95,7 @@ func TestOIDCEmail(t *testing.T) {
 	} {
 		token := idp.Token(idp.Claims("n0nce", "u-1", "ana@acme.com", map[string]any{"email_verified": c.verified}))
 		id, err := exchange(oidc(t, idp, c.trust), idp, token)
-		if err != nil || id.Hint != c.want || id.Subject != idp.Issuer+" u-1" {
+		if err != nil || id.Email != c.want || id.Subject != idp.Issuer+" u-1" {
 			t.Errorf("email_verified %v, trusted %v: %+v, %v", c.verified, c.trust, id, err)
 		}
 	}
@@ -139,6 +140,7 @@ func TestOIDCRefusals(t *testing.T) {
 		"critical header":  testidp.Sign(idp.Key, map[string]any{"alg": "RS256", "kid": "k1", "crit": []string{"x"}}, claims),
 		"changed claims":   parts[0] + "." + strings.Split(with("sub", "u-2"), ".")[1] + "." + parts[2],
 		"no signature":     parts[0] + "." + parts[1] + ".",
+		"claims json":      with("exp", "soon"),
 		"header base64":    "!." + parts[1] + "." + parts[2],
 		"header json":      b64([]byte("[")) + "." + parts[1] + "." + parts[2],
 		"signature base64": parts[0] + "." + parts[1] + ".!",
@@ -146,6 +148,10 @@ func TestOIDCRefusals(t *testing.T) {
 		if id, err := exchange(p, idp, token); !errors.Is(err, auth.ErrProvider) {
 			t.Errorf("%s: %+v, %v", name, id, err)
 		}
+	}
+
+	if _, err := p.Exchange(context.Background(), "unknown", "v", "r", "n0nce"); !errors.Is(err, auth.ErrProvider) {
+		t.Errorf("a code the provider refuses: %v", err)
 	}
 
 	// Several audiences are fine when the token was issued to ginkgo.
@@ -185,11 +191,14 @@ func TestOIDCRefusals(t *testing.T) {
 	down.Close()
 }
 
+func authorize(p *auth.Provider) (string, error) {
+	return p.AuthCodeURL(context.Background(), "https://memory.example.com/cb", "st", "v", "n")
+}
+
 func TestOIDCDiscovery(t *testing.T) {
-	ctx := context.Background()
 	for _, issuer := range []string{"http://id.example.com", "id.example.com", "https://id.example.com/?x=1",
 		"https://id.example.com/" + strings.Repeat("x", 500)} {
-		if _, err := auth.OIDC(issuer, "id", "secret", "x", false); err == nil {
+		if _, err := auth.NewProvider(issuer, "id", "secret", "x"); err == nil {
 			t.Errorf("issuer %q was accepted", issuer)
 		}
 	}
@@ -198,7 +207,7 @@ func TestOIDCDiscovery(t *testing.T) {
 	idp := testidp.New(t)
 	idp.Issuer += "/"
 	idp.Discovery["issuer"] = idp.Issuer
-	if _, err := oidc(t, idp, false).Ready(ctx); err != nil {
+	if _, err := authorize(oidc(t, idp, false)); err != nil {
 		t.Errorf("issuer ending in a slash: %v", err)
 	}
 
@@ -212,17 +221,17 @@ func TestOIDCDiscovery(t *testing.T) {
 		doc := idp.Discovery["jwks_uri"]
 		change(idp)
 		p := oidc(t, idp, false)
-		if _, err := p.Ready(ctx); !errors.Is(err, auth.ErrProvider) {
+		if _, err := authorize(p); !errors.Is(err, auth.ErrProvider) {
 			t.Errorf("%s: %v", name, err)
 		}
-		if _, err := p.Exchange(ctx, "c", "v", "r", "n"); !errors.Is(err, auth.ErrProvider) {
+		if _, err := p.Exchange(context.Background(), "c", "v", "r", "n"); !errors.Is(err, auth.ErrProvider) {
 			t.Errorf("%s, exchange: %v", name, err)
 		}
 		// A failure isn't remembered: the next sign-in asks again.
 		idp.Down = false
 		idp.Discovery["issuer"], idp.Discovery["jwks_uri"] = idp.Issuer, doc
 		idp.Discovery["token_endpoint"] = idp.Issuer + "/token"
-		if _, err := p.Ready(ctx); err != nil {
+		if _, err := authorize(p); err != nil {
 			t.Errorf("%s, once fixed: %v", name, err)
 		}
 	}
@@ -232,11 +241,36 @@ func TestOIDCDiscovery(t *testing.T) {
 	moved := httptest.NewServer(http.RedirectHandler(target.Issuer+"/.well-known/openid-configuration",
 		http.StatusTemporaryRedirect))
 	defer moved.Close()
-	p, err := auth.OIDC(moved.URL, "id", "secret", "x", false)
+	p, err := auth.NewProvider(moved.URL, "id", "secret", "x")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.Ready(ctx); !errors.Is(err, auth.ErrProvider) || len(target.Hits) != 0 {
+	if _, err := authorize(p); !errors.Is(err, auth.ErrProvider) || len(target.Hits) != 0 {
 		t.Errorf("redirected discovery: %v, %v", err, target.Hits)
+	}
+}
+
+// TestOIDCTransport: a provider that can't be reached or cuts its answer
+// short is reported as that, not as a refusal.
+func TestOIDCTransport(t *testing.T) {
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	cut := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		w.Write([]byte("{")) //nolint:errcheck // the body ends early
+	}))
+	defer cut.Close()
+	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("<html>")) //nolint:errcheck
+	}))
+	defer page.Close()
+	for issuer, refused := range map[string]bool{gone.URL: false, cut.URL: false, page.URL: true} {
+		p, err := auth.NewProvider(issuer, "id", "secret", "x")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := authorize(p); err == nil || errors.Is(err, auth.ErrProvider) != refused {
+			t.Errorf("%s: %v", issuer, err)
+		}
 	}
 }
