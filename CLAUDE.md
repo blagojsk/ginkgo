@@ -64,5 +64,6 @@ mkdir -p logs && make check > logs/check.log 2>&1
 `make check` is `quick` (gofmt, vet, staticcheck, line lengths, shellcheck, actionlint, the UI tests) then `heavy`
 (build, govulncheck, and `make cover`: `go test -race` against a throwaway tmpfs Postgres removed with its volume,
 failing if any statement was never run). `heavy` runs under `GATE_LOCK` when it is set: a command that holds the
-machine's one heavy-gate lock. GitHub runs no quality check; this gate is the only one, and its log goes on the pull
-request. `make quick` alone while working; `make test` and `make bench` reuse a long-lived local Postgres on port 55432.
+machine's one heavy-gate lock. GitHub runs only its own security checks (code scanning, secret scanning, dependency
+review); this gate is the only quality check, and its log goes on the pull request. `make quick` alone while working;
+`make test` and `make bench` reuse a long-lived local Postgres on port 55432.
