@@ -1,6 +1,6 @@
 package api_test
 
-// Integration tests. They need a disposable PostgreSQL 18 database:
+// Integration tests. They need a disposable PostgreSQL 19 database:
 //
 //	GINKGO_TEST_DATABASE_URL=postgres://postgres:ginkgo@localhost:55432/ginkgo?sslmode=disable go test ./...
 //

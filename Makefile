@@ -4,6 +4,8 @@ STATICCHECK := honnef.co/go/tools/cmd/staticcheck@v0.8.2
 GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.10.0
 ACTIONLINT  := github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
+PG_IMAGE := postgres:19
+
 # A throwaway Postgres named and ported from this tree's path, so two trees never share one.
 SLOT    := $(shell printf '%s' "$(CURDIR)" | cksum | awk '{print $$1 % 900}')
 GATE_PG := ginkgo-gate-pg-$(SLOT)
@@ -62,7 +64,7 @@ vulncheck:
 define gate
 	docker rm -fv $(GATE_PG) > /dev/null 2>&1 || true
 	docker run -d --name $(GATE_PG) --tmpfs /var/lib/postgresql -e POSTGRES_PASSWORD=ginkgo \
-		-e POSTGRES_DB=ginkgo -p 127.0.0.1:$(GATE_PORT):5432 postgres:18 > /dev/null
+		-e POSTGRES_DB=ginkgo -p 127.0.0.1:$(GATE_PORT):5432 $(PG_IMAGE) > /dev/null
 	trap 'docker rm -fv $(GATE_PG) > /dev/null' EXIT; \
 	until docker exec $(GATE_PG) pg_isready -q -h 127.0.0.1 -U postgres; do sleep 0.3; done; \
 	GINKGO_TEST_DATABASE_URL='$(GATE_DB)' $(1)
@@ -90,7 +92,9 @@ bench: db
 
 db:
 	@docker inspect ginkgo-pg >/dev/null 2>&1 || docker run -d --rm --name ginkgo-pg \
-		-e POSTGRES_PASSWORD=ginkgo -e POSTGRES_DB=ginkgo -p 55432:5432 postgres:18 >/dev/null
+		-e POSTGRES_PASSWORD=ginkgo -e POSTGRES_DB=ginkgo -p 55432:5432 $(PG_IMAGE) >/dev/null
+	@running=$$(docker inspect -f '{{.Config.Image}}' ginkgo-pg); [ "$$running" = $(PG_IMAGE) ] || \
+		{ echo "ginkgo-pg runs $$running, not $(PG_IMAGE): make db-stop removes it with its data"; exit 1; }
 	@until docker exec ginkgo-pg pg_isready -q -h 127.0.0.1 -U postgres; do sleep 0.3; done
 
 db-stop:

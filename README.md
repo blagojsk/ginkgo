@@ -45,10 +45,11 @@ precedence:
 
 ## Run locally
 
-Needs Go 1.27, Docker, and PostgreSQL 18 (the schema uses `uuidv7()`) with the `pg_trgm` extension.
+Needs Go 1.27, Docker, and PostgreSQL 18 or newer (the schema uses `uuidv7()`) with the `pg_trgm` extension. The
+tests run on 19.
 
 ```bash
-# Postgres 18 in Docker on port 55432
+# Postgres 19 in Docker on port 55432
 make db
 docker exec ginkgo-pg createdb -U postgres ginkgo_dev
 docker exec ginkgo-pg psql -U postgres -d ginkgo_dev -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm'
@@ -149,15 +150,15 @@ listener connection is down.
 ## Speed
 
 One or two SQL round trips per request; keys and memberships cached in
-memory; keep-alive end to end. Measured locally against Postgres 18 with
+memory; keep-alive end to end. Measured locally against Postgres 19 with
 2,000 memories spread over all four layers (`make bench`):
 
 | operation | p50 | p99 |
 |---|---|---|
-| get | 0.6 ms | 0.8 ms |
-| create | 1.7 ms | 3.2 ms |
-| list (workspace context) | 2.0 ms | 2.6 ms |
-| search (every row matches) | 4.2 ms | 5.2 ms |
+| get | 0.5 ms | 0.9 ms |
+| create | 1.5 ms | 2.7 ms |
+| list (workspace context) | 1.9 ms | 3.0 ms |
+| search (every row matches) | 2.4 ms | 3.5 ms |
 
 Search is lexical, not semantic: English full text over each memory's content, key and tags, with a trigram
 fallback for typos. Words in the key weigh most, then tags, then content. Names such as `run.sh` or
