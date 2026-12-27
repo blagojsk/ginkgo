@@ -13,7 +13,7 @@ than a small fix, open an issue first so we can agree on the approach.
 ## Making a change
 
 1. Branch from `main`.
-2. Add a test that fails without your change. Integration tests run against a real PostgreSQL 18; the store isn't
+2. Add a test that fails without your change. Integration tests run against a real PostgreSQL 19; the store isn't
    mocked.
 3. Run the gate and read its result:
 

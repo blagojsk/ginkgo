@@ -47,7 +47,7 @@ workspace above, on whatever server each contributor runs. Nothing there is shar
 
 ## Tests
 
-- Integration tests run against a real PostgreSQL 18; no mocks of the store. New behaviour comes with a test that fails
+- Integration tests run against a real PostgreSQL 19; no mocks of the store. New behaviour comes with a test that fails
   without it.
 - The web UIs (`internal/api/ui` for `/admin`, `internal/api/app` for `/app`, sharing `ui/lib.js`) stay plain
   JavaScript with no build step. Their tests (`test/ui`, `make ui-test`) use Node's own test runner over a fake DOM
